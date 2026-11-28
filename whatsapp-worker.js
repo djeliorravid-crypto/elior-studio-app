@@ -339,6 +339,15 @@ export default {
     // signature is saved. Public, so it trusts nothing it's told: it reads
     // the contract from the database, checks it really was signed in the
     // last 30 minutes, and sends ONE push (marked so it never repeats). ──
+    // linked-device pairing code → push to the phone (signed by the wa-web sender)
+    if (url.pathname === '/wa-pair' && request.method === 'POST') {
+      const b = await request.json().catch(() => ({}));
+      const code = String(b.code || '').replace(/[^A-Z0-9]/gi, '').slice(0, 12);
+      const ok = code && sendSecret(env) && b.sig === await sha256hex(sendSecret(env) + '|pair|' + code);
+      if (!ok) return new Response('no', { status: 403 });
+      await sendApns(env, 'קוד חיבור לוואטסאפ: ' + code.slice(0, 4) + '-' + code.slice(4), 'וואטסאפ ביזנס ← מכשירים מקושרים ← קישור מכשיר ← קישור עם מספר טלפון').catch(() => {});
+      return new Response('ok');
+    }
     if (url.pathname === '/contract-signed') {
       let b = null;
       try { b = await request.json(); } catch (_) { return json({ error: 'bad json' }, 400); }
