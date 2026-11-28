@@ -368,7 +368,7 @@ export default {
       if (!env || !sendSecret(env) || !b || String(b.secret || '').trim() !== sendSecret(env)) return json({ error: 'forbidden' }, 403);
       const tok = env.WHATSAPP_TOKEN, out = { steps: [] };
       const g = async (path, init) => { try { const r = await graphFetch(path, tok, env, init); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (_) {} return { s: r.status, j, t: j ? '' : t.slice(0, 200) }; } catch (e) { return { s: -1, t: String(e && e.message).slice(0, 200) }; } };
-      let waba = String(b.waba || '').replace(/\D/g, '');
+      let waba = String(b.waba || (await fetch(FIREBASE + '/config/waba.json').then(x => x.json()).catch(() => '')) || '').replace(/\D/g, '');
       if (!waba) {
         for (const path of [PHONE_ID + '?fields=id,display_phone_number,verified_name,whatsapp_business_account', 'debug_token?input_token=' + encodeURIComponent(String(tok || '').trim()), 'me?fields=id,name,whatsapp_business_accounts']) {
           const r = await g(path); const jj = r.j || {};
@@ -1623,6 +1623,8 @@ async function processWebhook(body, env) {
     } catch (_) {}
     try {
       for (const entry of (body && body.entry) || []) {
+        // v673: the business account id rides on every webhook — keep it for templates
+        try { if (entry && entry.id && /^\d{6,}$/.test(String(entry.id)) && (entry.changes || []).some(c => String((c.value && c.value.metadata && c.value.metadata.phone_number_id) || '') === PHONE_ID)) await fetch(FIREBASE + '/config/waba.json', { method: 'PUT', body: JSON.stringify(String(entry.id)) }); } catch (_) {}
         for (const change of entry.changes || []) {
           const v = change.value || {};
           // ── ASSISTANT NUMBER: its own app posts to this same worker.
