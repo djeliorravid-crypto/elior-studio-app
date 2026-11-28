@@ -11652,14 +11652,33 @@ window.schedMsgNew = function(phone, name) {
           await firebaseDB.ref('whatsapp/outbox').push({ to, text, at, sig, status: 'pending', created: Date.now(), name: nm ? (_ctClean(nm) || nm) : '' });
           const d = new Date(at); spDone('ההודעה תוזמנה', (d.getDate()) + '.' + (d.getMonth() + 1) + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes()), 'תישלח לבד, גם כשהטלפון סגור');
         };
-        // v672: outside the 24h window the cloud sends it through the approved template ("maestro_note") by itself
-        save1();
+        // v673: WhatsApp lets a business send on its own only within 24h of the person's last message.
+        // Inside that window the cloud sends it by itself. Outside it, the phone rings at that minute and
+        // one tap opens WhatsApp with the message already written — you just press send (any person, any time).
         const li = _schedLastIn(to);
-        if (!li || at - li > 24 * 3600e3) setTimeout(() => toast('יישלח דרך התבנית המאושרת (עברו 24 שעות מההודעה האחרונה שלו)'), 1800);
+        if (li && at - li <= 24 * 3600e3) save1();
+        else _schedLocal(to, nm ? (_ctClean(nm) || nm) : '', text, at);
       } });
   };
   if (phone) go(phone, name || ''); else contactPick('', go);
 };
+// outside the 24h window: a local reminder that opens WhatsApp with the text ready
+function _schedLocalList() { try { return JSON.parse(localStorage.getItem('wa_sched_local') || '[]'); } catch (_) { return []; } }
+async function _schedLocal(to, name, text, at) {
+  const L = _schedLocalList(), id = Math.floor(900000000 + Math.random() * 99999999);
+  L.push({ id, to, name, text, at }); try { localStorage.setItem('wa_sched_local', JSON.stringify(L.slice(-50))); } catch (_) {}
+  const LN = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.LocalNotifications;
+  const d = new Date(at), p2 = n => String(n).padStart(2, '0');
+  if (LN) { try { await LN.schedule({ notifications: [{ id, title: 'לשלוח עכשיו ל' + (name || _phPretty(to)), body: String(text).slice(0, 120) + ' — לחיצה פותחת את וואטסאפ עם ההודעה מוכנה',
+    schedule: { at: d, allowWhileIdle: true }, sound: _notifSound(), extra: { schedWa: 1, to, text } }] }); } catch (_) {} }
+  spDone('ההודעה מוכנה לשליחה', d.getDate() + '.' + (d.getMonth() + 1) + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes()), 'בשעה הזו תקבל התראה — לחיצה אחת פותחת את וואטסאפ עם ההודעה כתובה, ושולחים');
+}
+(function () {
+  const LN = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.LocalNotifications; if (!LN) return;
+  try { LN.addListener('localNotificationActionPerformed', ev => { const x = (ev && ev.notification && ev.notification.extra) || {}; if (!x.schedWa) return;
+    const L = _schedLocalList().filter(y => !(y.to === x.to && y.text === x.text)); try { localStorage.setItem('wa_sched_local', JSON.stringify(L)); } catch (_) {}
+    window.open('https://wa.me/' + _waPhone(x.to) + '?text=' + encodeURIComponent(x.text || ''), '_blank'); }); } catch (_) {}
+})();
 window.schedMsgList = async function() {
   let box = _waOutbox || {};
   try { if (!Object.keys(box).length && firebaseDB) box = (await firebaseDB.ref('whatsapp/outbox').once('value')).val() || {}; } catch (_) {}
@@ -11667,12 +11686,17 @@ window.schedMsgList = async function() {
   const ids = Object.keys(box).filter(id => box[id]).sort((a, b) => ((box[a].status === 'pending' ? 0 : 1) - (box[b].status === 'pending' ? 0 : 1)) || (Number(box[a].at) - Number(box[b].at)));
   const label = id => { const it = box[id], d = new Date(Number(it.at) || 0), who = it.name || _waName({ phone: it.to }) || _phPretty(it.to);
     return (it.status === 'sent' ? '✓ ' : it.status === 'failed' ? '✗ ' : '') + d.getDate() + '.' + (d.getMonth() + 1) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ' · ' + who + ' — ' + String(it.text || '').slice(0, 34); };
-  const pend = ids.filter(id => box[id].status === 'pending').length;
+  const loc = _schedLocalList().filter(x => x.at > Date.now() - 864e5).sort((a, b) => a.at - b.at);
+  const pend = ids.filter(id => box[id].status === 'pending').length + loc.filter(x => x.at > Date.now()).length;
   spentSheet('הודעות מתוזמנות', pend ? pend + ' ממתינות לשליחה' : 'אין הודעות שממתינות', [{ label: '+ הודעה חדשה', pri: true, run: () => schedMsgNew() }].concat(
+    loc.map(x => { const d = new Date(x.at); return { label: 'תזכורת · ' + d.getDate() + '.' + (d.getMonth() + 1) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ' · ' + (x.name || _phPretty(x.to)) + ' — ' + String(x.text).slice(0, 30), run: () =>
+      spentSheet('תזכורת לשליחה', 'בזמן הזה תקבל התראה, ולחיצה פותחת את וואטסאפ עם ההודעה', [{ label: 'לשלוח עכשיו', pri: true, run: () => window.open('https://wa.me/' + _waPhone(x.to) + '?text=' + encodeURIComponent(x.text), '_blank') },
+        { label: 'לבטל', danger: true, run: async () => { try { const LN = Capacitor.Plugins.LocalNotifications; await LN.cancel({ notifications: [{ id: x.id }] }); } catch (_) {} try { localStorage.setItem('wa_sched_local', JSON.stringify(_schedLocalList().filter(y => y.id !== x.id))); } catch (_) {} setTimeout(schedMsgList, 300); } }]) }; }).concat(
     ids.slice(0, 12).map(id => ({ label: label(id), run: () => { const it = box[id];
       spentSheet(label(id), it.status === 'failed' ? 'לא נשלחה: ' + (it.err || '') : it.status === 'sent' ? 'נשלחה' : 'תישלח בזמן שנקבע', it.status === 'pending'
         ? [{ label: 'לבטל את ההודעה', danger: true, run: () => { waSchedCancel(id); setTimeout(schedMsgList, 400); } }, { label: 'חזרה', run: () => schedMsgList() }]
-        : [{ label: 'למחוק מהרשימה', run: () => { waSchedCancel(id); setTimeout(schedMsgList, 400); } }, { label: 'חזרה', run: () => schedMsgList() }]); } }))));
+        : (it.status === 'failed' ? [{ label: 'לשלוח עכשיו בעצמי', pri: true, run: () => window.open('https://wa.me/' + _waPhone(it.to) + '?text=' + encodeURIComponent(it.text || ''), '_blank') }] : [])
+          .concat([{ label: 'למחוק מהרשימה', run: () => { waSchedCancel(id); setTimeout(schedMsgList, 400); } }, { label: 'חזרה', run: () => schedMsgList() }])); } })))));
 };
 window.spLobbyAdd = function() {
   // v656: the one "+" on the home screen — what you most often add, first

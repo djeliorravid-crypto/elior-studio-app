@@ -925,21 +925,6 @@ async function flushOutbox(env) {
       });
       let j = await r.json().catch(() => ({}));
       let ok = r.ok, via = 'sched';
-      // v672: outside WhatsApp's 24h window (code 131047) free text is refused —
-      // send the same words through the approved template instead.
-      const errTxt = String((j.error && (j.error.message + ' ' + (j.error.error_data && j.error.error_data.details || ''))) || '');
-      if (!ok && (Number(j.error && j.error.code) === 131047 || /re-engagement|24 hours/i.test(errTxt))) {
-        const cfg = await fetch(FIREBASE + '/config.json').then(x => x.json()).catch(() => null) || {};
-        const tpl = String(cfg.tpl || 'maestro_note'), lang = String(cfg.lang || 'he');
-        const clean = t => String(t || '').replace(/[\t\r\n]+/g, ' · ').replace(/ {4,}/g, '   ').trim().slice(0, 1000);
-        const r2 = await graphFetch(PHONE_ID + '/messages', env.WHATSAPP_TOKEN, env, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'template', template: { name: tpl, language: { code: lang },
-            components: [{ type: 'body', parameters: [{ type: 'text', text: clean(it.name || 'שלום') || 'שלום' }, { type: 'text', text: clean(text) }] }] } })
-        });
-        const j2 = await r2.json().catch(() => ({}));
-        if (r2.ok) { ok = true; via = 'sched-tpl'; } else j = { error: { message: 'גם התבנית נכשלה: ' + ((j2.error && j2.error.message) || ('graph ' + r2.status)) } };
-      }
       if (ok) {
         await mark({ status: 'sent', doneTs: now, via });
         await fetch(FIREBASE + '/msgs.json', {
@@ -952,7 +937,7 @@ async function flushOutbox(env) {
         await mark({ status: 'failed', err, doneTs: now });
         // The likeliest cause is Meta's 24h customer-service window —
         // tell the phone right away so it isn't a silent black hole.
-        await sendApns(env, '⏰ הודעה מתוזמנת לא נשלחה', 'ל-' + to + ': ' + err).catch(() => {});
+        await sendApns(env, 'הודעה מתוזמנת מחכה לך', 'וואטסאפ לא אישר שליחה אוטומטית ל-' + to + ' — פתח את "הודעות מתוזמנות" ושלח בלחיצה').catch(() => {});
       }
     }
   } catch (_) {}
