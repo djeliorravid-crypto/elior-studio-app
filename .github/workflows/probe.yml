@@ -49,6 +49,10 @@ on:
         description: "Run /fx/research on this expense name end-to-end (e.g. 'ראוטר אינטרנט בזק')"
         required: false
         default: ""
+      watpl:
+        description: "WhatsApp template for scheduled messages: 'check' or 'create'"
+        required: false
+        default: ""
       morningtoken:
         description: "Test the worker→Morning /account/token relay with the stored Morning keys"
         required: false
@@ -255,6 +259,14 @@ jobs:
           jq -n --arg s "$SEND_SECRET" --arg n "$FXNAME" '{secret: ($s | gsub("\\s";"")), name: $n, price: 120}' \
           | curl -sS -X POST "https://ravid-whatsapp.djeliorravid.workers.dev/fx/research" \
               -H 'Content-Type: application/json' -H 'User-Agent: Mozilla/5.0' -d @- | python3 -m json.tool
+      - name: WhatsApp template (maestro_note)
+        if: ${{ github.event.inputs.watpl != '' }}
+        env:
+          SEND_SECRET: ${{ secrets.SEND_SECRET }}
+        run: |
+          jq -n --arg s "$SEND_SECRET" --arg a "${{ github.event.inputs.watpl }}" '{secret: ($s | gsub("\\s";"")), action: $a}' \
+          | curl -sS -m 60 -X POST "https://ravid-whatsapp.djeliorravid.workers.dev/wa-tpl" -H 'Content-Type: application/json' -H 'User-Agent: Mozilla/5.0' -d @- > /tmp/t.json
+          python3 -c 'import json; d=json.load(open("/tmp/t.json")); print("::notice::WATPL " + json.dumps(d, ensure_ascii=False)[:900])'
       - name: Test Morning token relay
         if: ${{ github.event.inputs.morningtoken == 'yes' }}
         env:

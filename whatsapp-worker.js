@@ -358,6 +358,39 @@ export default {
       return json({ ok: !!(r && r.ok), status: r ? r.status : 0 });
     }
 
+    // ── /wa-tpl — find the WhatsApp Business Account behind the number and
+    // create / check the "maestro_note" template used for scheduled
+    // messages outside the 24h window. Secret-protected; returns ids and
+    // statuses only, never a token. ──
+    if (url.pathname === '/wa-tpl') {
+      let b = null;
+      try { b = await request.json(); } catch (_) { return json({ error: 'bad json' }, 400); }
+      if (!env || !sendSecret(env) || !b || String(b.secret || '').trim() !== sendSecret(env)) return json({ error: 'forbidden' }, 403);
+      const tok = env.WHATSAPP_TOKEN, out = { steps: [] };
+      const g = async (path, init) => { try { const r = await graphFetch(path, tok, env, init); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (_) {} return { s: r.status, j, t: j ? '' : t.slice(0, 200) }; } catch (e) { return { s: -1, t: String(e && e.message).slice(0, 200) }; } };
+      let waba = String(b.waba || '').replace(/\D/g, '');
+      if (!waba) {
+        for (const path of [PHONE_ID + '?fields=id,display_phone_number,verified_name,whatsapp_business_account', 'debug_token?input_token=' + encodeURIComponent(String(tok || '').trim()), 'me?fields=id,name,whatsapp_business_accounts']) {
+          const r = await g(path); const jj = r.j || {};
+          const cand = (jj.whatsapp_business_account && jj.whatsapp_business_account.id)
+            || ((jj.data && jj.data.granular_scopes) || []).filter(x => /whatsapp_business_(management|messaging)/.test(x.scope)).map(x => (x.target_ids || [])[0]).find(Boolean)
+            || (jj.whatsapp_business_accounts && jj.whatsapp_business_accounts.data && jj.whatsapp_business_accounts.data[0] && jj.whatsapp_business_accounts.data[0].id);
+          out.steps.push({ path: path.split('?')[0].replace(/\d{6,}/, 'PHONE'), status: r.s, found: !!cand, err: (jj.error && jj.error.message || r.t || '').slice(0, 160) });
+          if (cand) { waba = String(cand); break; }
+        }
+      }
+      out.waba = waba || null;
+      if (!waba) return json(out);
+      const list = await g(waba + '/message_templates?name=maestro_note&fields=name,status,language,category,rejected_reason');
+      out.list = { status: list.s, items: ((list.j && list.j.data) || []).map(x => ({ name: x.name, status: x.status, lang: x.language, cat: x.category, why: x.rejected_reason })), err: list.j && list.j.error && list.j.error.message };
+      if (b.action === 'create' && !(out.list.items || []).some(x => x.lang === 'he')) {
+        const body = { name: 'maestro_note', language: 'he', category: 'UTILITY', components: [{ type: 'BODY', text: 'היי {{1}}, הודעה מאליאור רביד:\n{{2}}\nאפשר לענות כאן לכל שאלה.', example: { body_text: [['דנה', 'מזכיר שמחר ב־11 אנחנו באולפן']] } }] };
+        const c = await g(waba + '/message_templates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        out.create = { status: c.s, id: c.j && c.j.id, state: c.j && c.j.status, cat: c.j && c.j.category, err: c.j && c.j.error && (c.j.error.error_user_msg || c.j.error.message) };
+      }
+      return json(out);
+    }
+
     // ── /testpush — fire one APNs alert and return Apple's verdict,
     // so push problems are diagnosed with a curl instead of guesswork ──
     if (url.pathname === '/testpush') {
