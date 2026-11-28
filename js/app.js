@@ -11669,11 +11669,11 @@ window.schedMsgNew = function(phone, name) {
 // ── Linked-device sender (wa-web.yml): status + one-time linking with a pairing code ──
 let _waWebSt = null;
 setTimeout(function _wwListen() {
-  if (!window.firebaseDB) { setTimeout(_wwListen, 3000); return; }
+  if (!firebaseDB) { setTimeout(_wwListen, 3000); return; }
   try { firebaseDB.ref('whatsapp/weblink/status').on('value', sn => { _waWebSt = sn.val(); }); } catch (_) {}
 }, 2500);
 window.waWebLink = function() {
-  if (!window.firebaseDB) { toast('אין חיבור לענן'); return; }
+  if (!firebaseDB) { toast('אין חיבור לענן'); return; }
   if (_waWebSt && _waWebSt.linked) {
     spentSheet('שליחה אוטומטית מחוברת', 'הודעות מתוזמנות יוצאות לבד לכל אחד, בכל זמן', [
       { label: 'לחבר מחדש', run: () => { _waWebSt = null; waWebLink(); } }, { label: 'סגור', run: () => {} }]);
