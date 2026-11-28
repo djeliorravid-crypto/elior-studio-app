@@ -11686,11 +11686,18 @@ window.waWebLink = function() {
       let ph = String(v.p || '').replace(/\D/g, ''); if (ph.startsWith('0')) ph = '972' + ph.slice(1);
       if (ph.length < 11) { toast('המספר לא נראה תקין'); return; }
       try { localStorage.setItem('wa_biz_phone', v.p); } catch (_) {}
-      await firebaseDB.ref('whatsapp/weblink/code').remove().catch(() => {});
-      await firebaseDB.ref('whatsapp/weblink/request').set({ phone: ph, ts: Date.now() });
       _waWebCodeShow();
+      try {
+        await firebaseDB.ref('whatsapp/weblink/code').remove().catch(() => {});
+        await firebaseDB.ref('whatsapp/weblink/request').set({ phone: ph, ts: Date.now() });
+        _waWebNote('הבקשה נשלחה. הקוד יופיע כאן תוך כמה דקות — אפשר להשאיר את המסך פתוח.');
+      } catch (e) {
+        _waWebNote('הבקשה לא נשמרה בענן: ' + String((e && (e.code || e.message)) || e).slice(0, 80));
+        try { firebaseDB.ref('studio_diag/weblink').set({ err: String((e && (e.code || e.message)) || e).slice(0, 120), ts: Date.now() }); } catch (_) {}
+      }
     } });
 };
+function _waWebNote(t) { const n = document.getElementById('ww-note'); if (n) n.textContent = t; }
 function _waWebCodeShow() {
   let ov = document.getElementById('ww-ov');
   if (!ov) { ov = document.createElement('div'); ov.id = 'ww-ov'; document.body.appendChild(ov); }
@@ -11699,7 +11706,7 @@ function _waWebCodeShow() {
     ov.innerHTML = '<div class="ww-box"><div class="ww-t">חיבור שליחה אוטומטית</div>'
       + (code ? '<div class="ww-code" dir="ltr">' + _escape(String(code).replace(/(.{4})(?=.)/, '$1-')) + '</div>'
         + '<ol class="ww-steps"><li>פתח את וואטסאפ ביזנס</li><li>הגדרות ← מכשירים מקושרים ← קישור מכשיר</li><li>למטה: "קישור עם מספר טלפון במקום"</li><li>הקלד את הקוד</li></ol>'
-        : '<div class="ww-wait">מכין קוד חיבור… זה לוקח עד כמה דקות. אפשר להשאיר את המסך פתוח.</div>')
+        : '<div class="ww-wait" id="ww-note">שולח בקשה…</div>')
       + '<button class="ww-x">סגור</button></div>';
     ov.querySelector('.ww-x').onclick = close;
   };
