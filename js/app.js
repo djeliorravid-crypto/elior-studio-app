@@ -11658,89 +11658,12 @@ window.schedMsgNew = function(phone, name) {
         // v674: when the linked device is connected, out-of-window messages go out on their own too
         const li = _schedLastIn(to);
         if (li && at - li <= 24 * 3600e3) save1();
-        else if (_waWebSt && _waWebSt.linked) save1('web');
-        else spentSheet('לשלוח לבד גם למי שלא כתב לך', 'צריך לחבר פעם אחת את הוואטסאפ שלך כמכשיר מקושר (כמו וואטסאפ ווב). אחרי זה כל הודעה מתוזמנת יוצאת לבד, לכל אחד.',
-          [{ label: 'לחבר עכשיו', pri: true, run: () => waWebLink() },
-           { label: 'בינתיים תזכורת בזמן הזה', run: () => _schedLocal(to, nm ? (_ctClean(nm) || nm) : '', text, at) }]);
+        else _schedLocal(to, nm ? (_ctClean(nm) || nm) : '', text, at);
       } });
   };
   if (phone) go(phone, name || ''); else contactPick('', go);
 };
-// ── Linked-device sender (wa-web.yml): status + one-time linking with a pairing code ──
-let _waWebSt = null;
-setTimeout(function _wwListen() {
-  if (!firebaseDB) { setTimeout(_wwListen, 3000); return; }
-  try { firebaseDB.ref('whatsapp/weblink/status').on('value', sn => { _waWebSt = sn.val(); }); } catch (_) {}
-}, 2500);
-window.waWebLink = function() {
-  if (!firebaseDB) { toast('אין חיבור לענן'); return; }
-  if (_waWebSt && _waWebSt.linked) {
-    spentSheet('שליחה אוטומטית מחוברת', 'הודעות מתוזמנות יוצאות לבד לכל אחד, בכל זמן', [
-      { label: 'לחבר מחדש', run: () => { _waWebSt = null; waWebLink(); } }, { label: 'סגור', run: () => {} }]);
-    return;
-  }
-  if (Date.now() - (window._wwReqTs || 0) < 9 * 60e3) { _waWebCodeShow(); _waWebNote('ממתין לקוד — הוא יופיע כאן.'); return; }
-  let saved = ''; try { saved = localStorage.getItem('wa_biz_phone') || ''; } catch (_) {}
-  spFlowOpen({ title: 'חיבור שליחה אוטומטית', vals: { p: saved },
-    steps: [{ k: 'p', type: 'text', q: 'מה מספר הוואטסאפ העסקי שלך?', ph: '050-0000000', req: 'כתוב את המספר' }],
-    onSave: async v => {
-      let ph = String(v.p || '').replace(/\D/g, ''); if (ph.startsWith('0')) ph = '972' + ph.slice(1);
-      if (ph.length < 11) { toast('המספר לא נראה תקין'); return; }
-      try { localStorage.setItem('wa_biz_phone', v.p); } catch (_) {}
-      _waWebCodeShow();
-      try {
-        await firebaseDB.ref('whatsapp/weblink/request').set({ phone: ph, ts: Date.now() });
-        window._wwReqTs = Date.now();
-        _waWebNote('הבקשה נשלחה. הקוד יופיע כאן תוך כמה דקות — אפשר להשאיר את המסך פתוח.');
-      } catch (e) {
-        _waWebNote('הבקשה לא נשמרה בענן: ' + String((e && (e.code || e.message)) || e).slice(0, 80));
-        try { firebaseDB.ref('studio_diag/weblink').set({ err: String((e && (e.code || e.message)) || e).slice(0, 120), ts: Date.now() }); } catch (_) {}
-      }
-    } });
-};
-function _waWebNote(t) { const n = document.getElementById('ww-note'); if (n) n.textContent = t; }
-function _waWebCodeShow() {
-  let ov = document.getElementById('ww-ov');
-  if (!ov) { ov = document.createElement('div'); ov.id = 'ww-ov'; document.body.appendChild(ov); }
-  const close = () => { ov.classList.remove('open'); try { firebaseDB.ref('whatsapp/weblink/code').off(); firebaseDB.ref('whatsapp/weblink/status').off('value', ov._st); } catch (_) {} };
-  const draw = code => {
-    ov.innerHTML = '<div class="ww-box"><div class="ww-t">חיבור שליחה אוטומטית</div>'
-      + (code ? '<div class="ww-code" dir="ltr">' + _escape(String(code).replace(/(.{4})(?=.)/, '$1-')) + '</div>'
-        + '<ol class="ww-steps"><li>פתח את וואטסאפ ביזנס</li><li>הגדרות ← מכשירים מקושרים ← קישור מכשיר</li><li>למטה: "קישור עם מספר טלפון במקום"</li><li>הקלד את הקוד</li></ol><div class="ww-wait">כל קוד תקף כ-2 דקות. אם לא הספקת, קוד חדש יופיע כאן לבד.</div>'
-        : '<div class="ww-wait" id="ww-note">שולח בקשה…</div>')
-      + '<button class="ww-x">סגור</button><div class="ww-ver">גרסה 683</div></div>';
-    ov.querySelector('.ww-x').onclick = close;
-  };
-  draw(''); ov.classList.add('open');
-  // read the code straight from the database every 3s (doesn't depend on the live listener)
-  let last = '';
-  const show = c => { if (c && c.code && c.code !== last && Math.abs(Date.now() - Number(c.ts || 0)) < 150e3) { last = c.code; draw(c.code); } };
-  firebaseDB.ref('whatsapp/weblink/code').on('value', sn => show(sn.val()));
-  clearInterval(ov._poll);
-  ov._poll = setInterval(() => { if (!ov.classList.contains('open')) { clearInterval(ov._poll); return; }
-    const tick = () => { const n = document.getElementById('ww-note'); if (n && !last) n.textContent = 'ממתין לקוד… (בדיקה ' + new Date().toLocaleTimeString('he-IL') + ')'; };
-    _mptHttp('GET', 'https://ravid-whatsapp.djeliorravid.workers.dev/wa-pair-code?t=' + Date.now()).then(r => r.json).then(c => { tick(); show(c); if (c && c.linked && ov._st) ov._st({ val: () => ({ linked: true, ts: Date.now() }) }); }).catch(() => {});
-    }, 3000);
-  const t0 = Date.now();
-  ov._st = sn => { const st = sn.val(); if (st && st.linked && Number(st.ts) > t0 - 5000) { close(); spDone('מחובר', '', 'מעכשיו הודעות מתוזמנות יוצאות לבד לכל אחד'); } };
-  firebaseDB.ref('whatsapp/weblink/status').on('value', ov._st);
-}
-// v680: whenever a fresh linking code exists, pop it up by itself — no menus to find
-(function () {
-  const t0 = Date.now(); let seen = '';
-  const iv = setInterval(() => {
-    if (Date.now() - t0 > 30 * 60e3 || (_waWebSt && _waWebSt.linked)) { clearInterval(iv); return; }
-    if (document.hidden) return;
-    _mptHttp('GET', 'https://ravid-whatsapp.djeliorravid.workers.dev/wa-pair-code?t=' + Date.now()).then(r => r.json).then(c => {
-      try { if (firebaseDB && !window._wwDiagT || Date.now() - window._wwDiagT > 20000) { window._wwDiagT = Date.now();
-        firebaseDB.ref('studio_diag/weblink').set({ build: window.APP_BUILD || '', ok: true, has: !!(c && c.code), shown: !!(document.getElementById('ww-ov') || {}).className, ts: Date.now() }); } } catch (_) {}
-      if (!c || c.linked || !c.code || c.code === seen || Math.abs(Date.now() - Number(c.ts || 0)) > 150e3) return;
-      seen = c.code;
-      const ov = document.getElementById('ww-ov');
-      if (!ov || !ov.classList.contains('open')) { try { _waWebCodeShow(); } catch (_) {} }
-    }).catch(e => { try { firebaseDB.ref('studio_diag/weblink').set({ build: window.APP_BUILD || '', ok: false, err: String(e && e.message || e).slice(0, 80), ts: Date.now() }); } catch (_) {} });
-  }, 4000);
-})();
+let _waWebSt = null; // linked-device sending was tried and dropped (v684)
 // outside the 24h window: a local reminder that opens WhatsApp with the text ready
 function _schedLocalList() { try { return JSON.parse(localStorage.getItem('wa_sched_local') || '[]'); } catch (_) { return []; } }
 async function _schedLocal(to, name, text, at) {
@@ -11767,7 +11690,7 @@ window.schedMsgList = async function() {
     return (it.status === 'sent' ? '✓ ' : it.status === 'failed' ? '✗ ' : '') + d.getDate() + '.' + (d.getMonth() + 1) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ' · ' + who + ' — ' + String(it.text || '').slice(0, 34); };
   const loc = _schedLocalList().filter(x => x.at > Date.now() - 864e5).sort((a, b) => a.at - b.at);
   const pend = ids.filter(id => box[id].status === 'pending').length + loc.filter(x => x.at > Date.now()).length;
-  spentSheet('הודעות מתוזמנות', pend ? pend + ' ממתינות לשליחה' : 'אין הודעות שממתינות', [{ label: '+ הודעה חדשה', pri: true, run: () => schedMsgNew() }, { label: _waWebSt && _waWebSt.linked ? 'שליחה אוטומטית לכולם: מחוברת' : 'לחבר שליחה אוטומטית לכולם', run: () => waWebLink() }].concat(
+  spentSheet('הודעות מתוזמנות', pend ? pend + ' ממתינות לשליחה' : 'אין הודעות שממתינות', [{ label: '+ הודעה חדשה', pri: true, run: () => schedMsgNew() }].concat(
     loc.map(x => { const d = new Date(x.at); return { label: 'תזכורת · ' + d.getDate() + '.' + (d.getMonth() + 1) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ' · ' + (x.name || _phPretty(x.to)) + ' — ' + String(x.text).slice(0, 30), run: () =>
       spentSheet('תזכורת לשליחה', 'בזמן הזה תקבל התראה, ולחיצה פותחת את וואטסאפ עם ההודעה', [{ label: 'לשלוח עכשיו', pri: true, run: () => window.open('https://wa.me/' + _waPhone(x.to) + '?text=' + encodeURIComponent(x.text), '_blank') },
         { label: 'לבטל', danger: true, run: async () => { try { const LN = Capacitor.Plugins.LocalNotifications; await LN.cancel({ notifications: [{ id: x.id }] }); } catch (_) {} try { localStorage.setItem('wa_sched_local', JSON.stringify(_schedLocalList().filter(y => y.id !== x.id))); } catch (_) {} setTimeout(schedMsgList, 300); } }]) }; }).concat(
