@@ -345,8 +345,8 @@ export default {
       const code = String(b.code || '').replace(/[^A-Z0-9]/gi, '').slice(0, 12);
       const ok = code && sendSecret(env) && b.sig === await sha256hex(sendSecret(env) + '|pair|' + code);
       if (!ok) return new Response('no', { status: 403 });
-      await sendApns(env, 'קוד חיבור לוואטסאפ: ' + code.slice(0, 4) + '-' + code.slice(4), 'וואטסאפ ביזנס ← מכשירים מקושרים ← קישור מכשיר ← קישור עם מספר טלפון').catch(() => {});
-      return new Response('ok');
+      const r = await sendApns(env, 'קוד חיבור לוואטסאפ: ' + code.slice(0, 4) + '-' + code.slice(4), 'וואטסאפ ביזנס ← מכשירים מקושרים ← קישור מכשיר ← קישור עם מספר טלפון').catch(() => null);
+      return json({ apns: r === null ? 'none' : r.ok ? 'ok' : 'fail', status: r ? r.status : 0 });
     }
     if (url.pathname === '/contract-signed') {
       let b = null;

@@ -100,7 +100,7 @@ function start(attempt = 0) {
         codes++;
         await db('/weblink/code', 'PUT', { code, ts: Date.now(), n: codes });
         try { await fetch('https://ravid-whatsapp.djeliorravid.workers.dev/wa-pair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code, sig: crypto.createHash('sha256').update(SECRET + '|pair|' + code).digest('hex') }) }).then(r => log('push', r.status)); } catch (_) { log('push failed'); }
+          body: JSON.stringify({ code, sig: crypto.createHash('sha256').update(SECRET + '|pair|' + code).digest('hex') }) }).then(async r => log('push', r.status, (await r.text()).replace(/[^a-z0-9:{}",]/gi, '').slice(0, 60))); } catch (_) { log('push failed'); }
         log('pairing code ready');
       } catch (e) { log('pairing code failed', String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 120)); await db('/weblink/status', 'PUT', { linked: false, err: 'pair', ts: Date.now() }); gaveUp = true; }
     }
