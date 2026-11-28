@@ -2322,3 +2322,13 @@ html[data-skin="spent"]:not(.desk) .page.active { padding-bottom: 150px !importa
 .ms-rv .st-ok { color: #24493b; } .ms-rv .st-wait { color: #a8660f; } .ms-rv .st-norc { color: #6f7596; }
 .ms-row.wait .ms-rv b { color: #6f7596; }
 .ms-row:active, .ms-head:active { opacity: .7; }
+
+/* v674 linked-device pairing screen */
+#ww-ov { position: fixed; inset: 0; z-index: 9999; background: rgba(12, 16, 40, .86); display: none; align-items: center; justify-content: center; padding: 0 22px; }
+#ww-ov.open { display: flex; }
+#ww-ov .ww-box { width: 100%; max-width: 380px; background: #161c45; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 26px 22px 18px; color: #fff; text-align: center; }
+#ww-ov .ww-t { font-size: 17px; font-weight: 600; opacity: .9; margin-bottom: 18px; }
+#ww-ov .ww-code { font-size: 34px; letter-spacing: 4px; font-weight: 700; font-family: ui-monospace, Menlo, monospace; background: #252e6b; border-radius: 14px; padding: 16px 8px; margin-bottom: 18px; user-select: all; -webkit-user-select: all; }
+#ww-ov .ww-steps { text-align: right; margin: 0 0 18px; padding: 0 18px 0 0; font-size: 14.5px; line-height: 1.9; opacity: .82; }
+#ww-ov .ww-wait { font-size: 15px; line-height: 1.7; opacity: .78; margin-bottom: 20px; }
+#ww-ov .ww-x { width: 100%; border: 0; border-radius: 14px; padding: 13px; background: rgba(255,255,255,.08); color: #fff; font-size: 15px; }

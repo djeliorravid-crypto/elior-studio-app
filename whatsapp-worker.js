@@ -898,6 +898,8 @@ async function flushOutbox(env) {
         continue;
       }
       if (it.status !== 'pending' || Number(it.at) > now) continue;
+      // route 'web' = sent by the linked-device sender (GitHub Actions, wa-web.yml), not here
+      if (it.route === 'web') continue;
       const mark = (patch) => fetch(FIREBASE + '/outbox/' + id + '.json', {
         method: 'PATCH', body: JSON.stringify(patch)
       });
@@ -934,6 +936,12 @@ async function flushOutbox(env) {
         await fetch(FIREBASE + '/waiting/' + to + '.json', { method: 'DELETE' });
       } else {
         const err = (j.error && j.error.message) || ('graph ' + r.status);
+        // Outside the 24h window: hand it to the linked-device sender if it's connected
+        const code = j.error && j.error.code;
+        if (code === 131047 || /24 hours|re-engagement/i.test(err)) {
+          const st = await fetch(FIREBASE + '/weblink/status.json').then(x => x.json()).catch(() => null);
+          if (st && st.linked) { await mark({ route: 'web' }); continue; }
+        }
         await mark({ status: 'failed', err, doneTs: now });
         // The likeliest cause is Meta's 24h customer-service window —
         // tell the phone right away so it isn't a silent black hole.
