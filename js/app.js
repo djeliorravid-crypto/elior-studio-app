@@ -11708,7 +11708,7 @@ function _waWebCodeShow() {
       + (code ? '<div class="ww-code" dir="ltr">' + _escape(String(code).replace(/(.{4})(?=.)/, '$1-')) + '</div>'
         + '<ol class="ww-steps"><li>פתח את וואטסאפ ביזנס</li><li>הגדרות ← מכשירים מקושרים ← קישור מכשיר</li><li>למטה: "קישור עם מספר טלפון במקום"</li><li>הקלד את הקוד</li></ol><div class="ww-wait">כל קוד תקף כ-2 דקות. אם לא הספקת, קוד חדש יופיע כאן לבד.</div>'
         : '<div class="ww-wait" id="ww-note">שולח בקשה…</div>')
-      + '<button class="ww-x">סגור</button><div class="ww-ver">גרסה 680</div></div>';
+      + '<button class="ww-x">סגור</button><div class="ww-ver">גרסה 681</div></div>';
     ov.querySelector('.ww-x').onclick = close;
   };
   draw(''); ov.classList.add('open');
@@ -11732,11 +11732,13 @@ function _waWebCodeShow() {
     if (Date.now() - t0 > 30 * 60e3 || (_waWebSt && _waWebSt.linked)) { clearInterval(iv); return; }
     if (document.hidden) return;
     fetch('https://ravid-whatsapp.djeliorravid.workers.dev/wa-pair-code?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(c => {
+      try { if (firebaseDB && !window._wwDiagT || Date.now() - window._wwDiagT > 20000) { window._wwDiagT = Date.now();
+        firebaseDB.ref('studio_diag/weblink').set({ build: window.APP_BUILD || '', ok: true, has: !!(c && c.code), shown: !!(document.getElementById('ww-ov') || {}).className, ts: Date.now() }); } } catch (_) {}
       if (!c || c.linked || !c.code || c.code === seen) return;
       seen = c.code;
       const ov = document.getElementById('ww-ov');
       if (!ov || !ov.classList.contains('open')) { try { _waWebCodeShow(); } catch (_) {} }
-    }).catch(() => {});
+    }).catch(e => { try { firebaseDB.ref('studio_diag/weblink').set({ build: window.APP_BUILD || '', ok: false, err: String(e && e.message || e).slice(0, 80), ts: Date.now() }); } catch (_) {} });
   }, 4000);
 })();
 // outside the 24h window: a local reminder that opens WhatsApp with the text ready
