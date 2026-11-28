@@ -58,7 +58,8 @@ if (!wantLink && !linked) { log('not linked — nothing to do'); process.exit(0)
 
 if (!wantLink) await loadState();
 else { await db('/weblink/state', 'DELETE'); await db('/weblink/code', 'DELETE'); }
-const { state, saveCreds } = await useMultiFileAuthState(DIR);
+let { state, saveCreds } = await useMultiFileAuthState(DIR);
+let codes = 0;
 let version; try { version = (await fetchLatestBaileysVersion()).version; } catch (_) {}
 
 let sent = 0, failed = 0, done = false, gaveUp = false;
@@ -96,7 +97,8 @@ function start(attempt = 0) {
       await new Promise(s => setTimeout(s, 2500));
       try {
         const code = await sock.requestPairingCode(String(req.phone).replace(/\D/g, ''));
-        await db('/weblink/code', 'PUT', { code, ts: Date.now() });
+        codes++;
+        await db('/weblink/code', 'PUT', { code, ts: Date.now(), n: codes });
         log('pairing code ready');
       } catch (e) { log('pairing code failed', String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 120)); await db('/weblink/status', 'PUT', { linked: false, err: 'pair', ts: Date.now() }); gaveUp = true; }
     }
@@ -112,6 +114,13 @@ function start(attempt = 0) {
     }
     if (u.connection === 'close' && !done) {
       const code = u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output && u.lastDisconnect.error.output.statusCode;
+      // linking: a pairing code lives ~2.5 min — if it wasn't entered, issue a fresh one (up to 3)
+      if (wantLink && !(state.creds && state.creds.registered)) {
+        if (codes >= 3) { gaveUp = true; return; }
+        for (const n of fs.readdirSync(DIR)) fs.rmSync(path.join(DIR, n), { force: true });
+        ({ state, saveCreds } = await useMultiFileAuthState(DIR));
+        setTimeout(() => start(0), 1500); return;
+      }
       if (code === DisconnectReason.loggedOut) {
         log('logged out'); await db('/weblink/status', 'PUT', { linked: false, err: 'logged_out', ts: Date.now() });
         await db('/weblink/state', 'DELETE'); gaveUp = true; return;
@@ -121,7 +130,7 @@ function start(attempt = 0) {
   });
 }
 start();
-const limit = Date.now() + (wantLink ? 6 * 60e3 : 3 * 60e3);
+const limit = Date.now() + (wantLink ? 9 * 60e3 : 3 * 60e3);
 while (!done && !gaveUp && Date.now() < limit) await new Promise(s => setTimeout(s, 1000));
 if (done || (state.creds && state.creds.registered)) await saveState();
 if (wantLink && !done && !gaveUp) { await db('/weblink/code', 'DELETE'); log('code not entered in time'); }
