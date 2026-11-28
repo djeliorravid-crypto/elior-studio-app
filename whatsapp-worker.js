@@ -339,6 +339,11 @@ export default {
     // signature is saved. Public, so it trusts nothing it's told: it reads
     // the contract from the database, checks it really was signed in the
     // last 30 minutes, and sends ONE push (marked so it never repeats). ──
+    if (url.pathname === '/wa-pair-code') {
+      const c = await fetch(FIREBASE + '/weblink/code.json').then(r => r.json()).catch(() => null);
+      const st = await fetch(FIREBASE + '/weblink/status.json').then(r => r.json()).catch(() => null);
+      return json({ code: c && c.code || '', ts: c && c.ts || 0, linked: !!(st && st.linked) });
+    }
     // linked-device pairing code → push to the phone (signed by the wa-web sender)
     if (url.pathname === '/wa-pair' && request.method === 'POST') {
       const b = await request.json().catch(() => ({}));

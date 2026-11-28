@@ -11715,10 +11715,12 @@ function _waWebCodeShow() {
   draw(''); ov.classList.add('open');
   // read the code straight from the database every 3s (doesn't depend on the live listener)
   let last = '';
-  const show = c => { if (c && c.code && c.code !== last && Date.now() - Number(c.ts || 0) < 170e3) { last = c.code; draw(c.code); } };
+  const show = c => { if (c && c.code && c.code !== last) { last = c.code; draw(c.code); } };
   firebaseDB.ref('whatsapp/weblink/code').on('value', sn => show(sn.val()));
   clearInterval(ov._poll);
   ov._poll = setInterval(() => { if (!ov.classList.contains('open')) { clearInterval(ov._poll); return; }
+    const tick = () => { const n = document.getElementById('ww-note'); if (n && !last) n.textContent = 'ממתין לקוד… (בדיקה ' + new Date().toLocaleTimeString('he-IL') + ')'; };
+    fetch('https://ravid-whatsapp.djeliorravid.workers.dev/wa-pair-code?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(c => { tick(); show(c); if (c && c.linked && ov._st) ov._st({ val: () => ({ linked: true, ts: Date.now() }) }); }).catch(() => {});
     fetch('https://elior-studio-default-rtdb.firebaseio.com/whatsapp/weblink/code.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(show).catch(() => {}); }, 3000);
   const t0 = Date.now();
   ov._st = sn => { const st = sn.val(); if (st && st.linked && Number(st.ts) > t0 - 5000) { close(); spDone('מחובר', '', 'מעכשיו הודעות מתוזמנות יוצאות לבד לכל אחד'); } };
