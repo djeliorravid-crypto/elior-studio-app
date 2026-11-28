@@ -2332,3 +2332,4 @@ html[data-skin="spent"]:not(.desk) .page.active { padding-bottom: 150px !importa
 #ww-ov .ww-steps { text-align: right; margin: 0 0 18px; padding: 0 18px 0 0; font-size: 14.5px; line-height: 1.9; opacity: .82; }
 #ww-ov .ww-wait { font-size: 15px; line-height: 1.7; opacity: .78; margin-bottom: 20px; }
 #ww-ov .ww-x { width: 100%; border: 0; border-radius: 14px; padding: 13px; background: rgba(255,255,255,.08); color: #fff; font-size: 15px; }
+#ww-ov .ww-ver { margin-top: 10px; font-size: 12px; opacity: .4; }

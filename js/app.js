@@ -11689,7 +11689,6 @@ window.waWebLink = function() {
       try { localStorage.setItem('wa_biz_phone', v.p); } catch (_) {}
       _waWebCodeShow();
       try {
-        await firebaseDB.ref('whatsapp/weblink/code').remove().catch(() => {});
         await firebaseDB.ref('whatsapp/weblink/request').set({ phone: ph, ts: Date.now() });
         window._wwReqTs = Date.now();
         _waWebNote('הבקשה נשלחה. הקוד יופיע כאן תוך כמה דקות — אפשר להשאיר את המסך פתוח.');
@@ -11709,7 +11708,7 @@ function _waWebCodeShow() {
       + (code ? '<div class="ww-code" dir="ltr">' + _escape(String(code).replace(/(.{4})(?=.)/, '$1-')) + '</div>'
         + '<ol class="ww-steps"><li>פתח את וואטסאפ ביזנס</li><li>הגדרות ← מכשירים מקושרים ← קישור מכשיר</li><li>למטה: "קישור עם מספר טלפון במקום"</li><li>הקלד את הקוד</li></ol><div class="ww-wait">כל קוד תקף כ-2 דקות. אם לא הספקת, קוד חדש יופיע כאן לבד.</div>'
         : '<div class="ww-wait" id="ww-note">שולח בקשה…</div>')
-      + '<button class="ww-x">סגור</button></div>';
+      + '<button class="ww-x">סגור</button><div class="ww-ver">גרסה 679</div></div>';
     ov.querySelector('.ww-x').onclick = close;
   };
   draw(''); ov.classList.add('open');
