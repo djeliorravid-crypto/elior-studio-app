@@ -11652,11 +11652,10 @@ window.schedMsgNew = function(phone, name) {
           await firebaseDB.ref('whatsapp/outbox').push({ to, text, at, sig, status: 'pending', created: Date.now(), name: nm ? (_ctClean(nm) || nm) : '' });
           const d = new Date(at); spDone('ההודעה תוזמנה', (d.getDate()) + '.' + (d.getMonth() + 1) + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes()), 'תישלח לבד, גם כשהטלפון סגור');
         };
+        // v672: outside the 24h window the cloud sends it through the approved template ("maestro_note") by itself
+        save1();
         const li = _schedLastIn(to);
-        if (!li || at - li > 24 * 3600e3) spentSheet('ייתכן שוואטסאפ לא יאשר את השליחה',
-          (li ? 'בזמן השליחה יעברו יותר מ־24 שעות מההודעה האחרונה שלו אליך.' : 'הוא עוד לא כתב לך במספר העסקי.') + ' וואטסאפ מרשה הודעה חופשית רק בתוך 24 שעות מההודעה האחרונה שלו. אם זה ייכשל, תקבל התראה.',
-          [{ label: 'לתזמן בכל זאת', pri: true, run: save1 }, { label: 'ביטול', run: () => {} }]);
-        else save1();
+        if (!li || at - li > 24 * 3600e3) setTimeout(() => toast('יישלח דרך התבנית המאושרת (עברו 24 שעות מההודעה האחרונה שלו)'), 1800);
       } });
   };
   if (phone) go(phone, name || ''); else contactPick('', go);
