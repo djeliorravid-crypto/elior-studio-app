@@ -90,6 +90,7 @@ function start(attempt = 0) {
   sock.ev.on('creds.update', saveCreds);
   let asked = false;
   sock.ev.on('connection.update', async u => {
+    log('update', u.connection || '-', u.qr ? 'qr' : '', u.isNewLogin ? 'newlogin' : '', (u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output && u.lastDisconnect.error.output.statusCode) || '');
     if (wantLink && !asked && !state.creds.registered && u.qr) {
       asked = true;
       await new Promise(s => setTimeout(s, 2500));
@@ -97,7 +98,7 @@ function start(attempt = 0) {
         const code = await sock.requestPairingCode(String(req.phone).replace(/\D/g, ''));
         await db('/weblink/code', 'PUT', { code, ts: Date.now() });
         log('pairing code ready');
-      } catch (e) { log('pairing code failed'); await db('/weblink/status', 'PUT', { linked: false, err: 'pair', ts: Date.now() }); gaveUp = true; }
+      } catch (e) { log('pairing code failed', String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 120)); await db('/weblink/status', 'PUT', { linked: false, err: 'pair', ts: Date.now() }); gaveUp = true; }
     }
     if (u.connection === 'open') {
       log('connected');
