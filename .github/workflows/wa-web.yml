@@ -15,7 +15,7 @@ concurrency:
 jobs:
   send:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 22
     steps:
       - name: Anything due?
         id: chk
@@ -31,7 +31,7 @@ jobs:
           box = g('/outbox') or {}
           due = sum(1 for v in box.values() if isinstance(v, dict) and v.get('status') == 'pending' and v.get('route') == 'web' and float(v.get('at') or 0) <= now + 60000)
           req = g('/weblink/request')
-          link = bool(isinstance(req, dict) and req.get('phone') and now - float(req.get('ts') or 0) < 30 * 60e3)
+          link = bool(isinstance(req, dict) and req.get('phone') and now - float(req.get('ts') or 0) < 60 * 60e3)
           print('due=%d link=%s' % (due, link))
           dg = (lambda: (lambda u: json.loads(urllib.request.urlopen(u, timeout=30).read() or b'null'))('https://elior-studio-default-rtdb.firebaseio.com/studio_diag/weblink.json'))() or {}
           print('app_build=%s app_poll_ok=%s app_err=%s app_sees_code=%s app_age_min=%s' % (dg.get('build'), dg.get('ok'), str(dg.get('err') or '')[:80], dg.get('has'), int((now - float(dg.get('ts') or 0)) / 60000) if dg.get('ts') else None))
