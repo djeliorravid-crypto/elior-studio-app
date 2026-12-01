@@ -11637,6 +11637,20 @@ function _schedLastIn(phone) { const c = (_waConvs || []).find(x => _waPhone(x.p
 window.schedMsgNew = function(phone, name) {
   const go = (ph, nm) => {
     const to = _waPhone(ph); if (!to) { toast('אין מספר'); return; }
+    // v685: if the cloud can't send to this person (no message from them in 24h), write the text here
+    // and hand it to WhatsApp's own scheduling — it sends from your number at the time you pick there.
+    const li0 = _schedLastIn(to);
+    if (!li0 || Date.now() - li0 > 20 * 3600e3) {
+      spFlowOpen({ title: 'הודעה מתוזמנת · ' + (nm ? _ctClean(nm) || nm : _phPretty(ph)),
+        steps: [{ k: 't', type: 'text', q: 'מה לשלוח?', ph: 'היי, רק מזכיר שמחר ב־11 אנחנו באולפן', req: 'כתוב את ההודעה' }],
+        onSave: v => {
+          const text = String(v.t || '').trim(); if (!text) return;
+          spentSheet('ממשיכים בוואטסאפ', 'ההודעה תיפתח כתובה בצ\'אט. שם בוחרים "תזמון" ואת השעה — וואטסאפ ישלח אותה לבד בזמן שבחרת.', [
+            { label: 'לפתוח בוואטסאפ', pri: true, run: () => window.open('https://wa.me/' + to + '?text=' + encodeURIComponent(text), '_blank') },
+            { label: 'ביטול', run: () => {} }]);
+        } });
+      return;
+    }
     const d0 = new Date(Date.now() + 3600e3); d0.setMinutes(d0.getMinutes() < 30 ? 30 : 60, 0, 0);
     const p2 = n => String(n).padStart(2, '0');
     spFlowOpen({ title: 'הודעה מתוזמנת · ' + (nm ? _ctClean(nm) || nm : _phPretty(ph)), vals: { d: dailyDateStr(d0), h: p2(d0.getHours()) + ':' + p2(d0.getMinutes()) },
