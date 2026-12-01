@@ -11721,8 +11721,6 @@ window.spLobbyAdd = function() {
     { label: 'הכנסה', run: () => quickAction('income') },
     { label: 'הוצאה', run: () => quickAction('expense') },
     { label: 'פגישה בלו״ז', run: () => quickAction('schedule') },
-    { label: 'הודעה מתוזמנת בוואטסאפ', run: () => schedMsgNew() },
-    { label: 'הודעות מתוזמנות', run: () => schedMsgList() },
     { label: 'לשלוח מתי אני פנוי', run: () => freeTimesOpen() },
     { label: 'לקבוע מהודעה שהעתקתי', run: () => offerPaste() },
     { label: 'הפקה חדשה', run: () => { chooseMode('business'); showPage('productions'); setTimeout(() => prodOpenAddModal(), 120); } },
@@ -12878,7 +12876,6 @@ window.waActOpen = function(phone) {
   html += B(_waPins[phone] ? '📌 הסר נעיצה' : '📌 נעץ למעלה', 'pin');
   html += B('🏷️ תווית' + (_waLabels[phone] && WA_LABELS[_waLabels[phone]] ? ' — ' + WA_LABELS[_waLabels[phone]].name : ''), 'label');
   html += B('✏️ שנה שם', 'rename');
-  html += B('⏰ תזמן הודעה', 'sched');
   if (c.waiting) html += B('✓ סמן טופל', 'done');
   html += B('💬 פתח בוואטסאפ', 'open');
   const bEl = document.getElementById('waact-btns');
