@@ -11639,15 +11639,13 @@ window.schedMsgNew = function(phone, name) {
     const to = _waPhone(ph); if (!to) { toast('אין מספר'); return; }
     // v685: if the cloud can't send to this person (no message from them in 24h), write the text here
     // and hand it to WhatsApp's own scheduling — it sends from your number at the time you pick there.
-    const li0 = _schedLastIn(to);
-    if (!li0 || Date.now() - li0 > 20 * 3600e3) {
+    // v686: everything goes through WhatsApp's own scheduling — write the text, WhatsApp opens with it ready
+    {
       spFlowOpen({ title: 'הודעה מתוזמנת · ' + (nm ? _ctClean(nm) || nm : _phPretty(ph)),
         steps: [{ k: 't', type: 'text', q: 'מה לשלוח?', ph: 'היי, רק מזכיר שמחר ב־11 אנחנו באולפן', req: 'כתוב את ההודעה' }],
         onSave: v => {
           const text = String(v.t || '').trim(); if (!text) return;
-          spentSheet('ממשיכים בוואטסאפ', 'ההודעה תיפתח כתובה בצ\'אט. שם בוחרים "תזמון" ואת השעה — וואטסאפ ישלח אותה לבד בזמן שבחרת.', [
-            { label: 'לפתוח בוואטסאפ', pri: true, run: () => window.open('https://wa.me/' + to + '?text=' + encodeURIComponent(text), '_blank') },
-            { label: 'ביטול', run: () => {} }]);
+          window.open('https://wa.me/' + to + '?text=' + encodeURIComponent(text), '_blank');
         } });
       return;
     }
