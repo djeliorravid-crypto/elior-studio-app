@@ -5383,6 +5383,17 @@ window.glPasteClipboard = async function(manual) {
     } else if (manual) toast('אין לינק בלוח — תעתיק אותו קודם באפליקציית Grow');
   } catch (_) { if (manual) toast('אין גישה ללוח — הדבק ידנית'); }
 };
+// v688: the business number (eSIM 050-8494247) is what clients see — set it once on every device
+setTimeout(function () { // after the cloud data has loaded, so the sync can't overwrite it
+  try {
+    if (localStorage.getItem('biz_phone_mig') === '688') return;
+    const st = loadObj('producer_settings') || {};
+    st.ownerPhone = '050-8494247'; save('producer_settings', st);
+    localStorage.setItem('owner_phone', '050-8494247');
+    localStorage.setItem('biz_phone_mig', '688');
+    const so = document.getElementById('set-owner'); if (so) so.value = '050-8494247';
+  } catch (_) {}
+}, 9000);
 window.glOwnerSave = function(v) { const st = loadObj('producer_settings') || {}; st.ownerPhone = String(v || '').trim(); save('producer_settings', st); };
 // Extra fields every link record carries for the public page: just his
 // WhatsApp number for questions (bit / bank transfer were removed 27.9 —
