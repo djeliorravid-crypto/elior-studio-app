@@ -2333,3 +2333,41 @@ html[data-skin="spent"]:not(.desk) .page.active { padding-bottom: 150px !importa
 #ww-ov .ww-wait { font-size: 15px; line-height: 1.7; opacity: .78; margin-bottom: 20px; }
 #ww-ov .ww-x { width: 100%; border: 0; border-radius: 14px; padding: 13px; background: rgba(255,255,255,.08); color: #fff; font-size: 15px; }
 #ww-ov .ww-ver { margin-top: 10px; font-size: 12px; opacity: .4; }
+
+/* v689 איסוף חשבוניות */
+#ic-ov { position: fixed; inset: 0; z-index: 9990; background: #f4f5fb; display: none; flex-direction: column; padding: calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 12px); overflow-y: auto; color: #161c45; }
+#ic-ov.open { display: flex; }
+#ic-ov .ic-top { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; margin-bottom: 14px; }
+#ic-ov .ic-x { width: 40px; height: 40px; border-radius: 50%; border: 0; background: #fff; font-size: 17px; color: #161c45; box-shadow: 0 1px 4px rgba(22,28,69,.08); }
+#ic-ov .ic-t { text-align: center; font-size: 18px; font-weight: 700; }
+#ic-ov .ic-empty { margin-top: 12vh; text-align: center; padding: 0 8px; }
+#ic-ov .ic-big { font-size: 22px; font-weight: 700; line-height: 1.35; margin-bottom: 12px; }
+#ic-ov .ic-sub { font-size: 15px; line-height: 1.6; opacity: .7; margin-bottom: 24px; }
+#ic-ov .ic-note { font-size: 13px; opacity: .5; margin-top: 14px; line-height: 1.5; }
+#ic-ov .ic-pri { width: 100%; border: 0; border-radius: 16px; padding: 16px; background: #161c45; color: #fff; font-size: 16px; font-weight: 600; }
+#ic-ov .ic-pri[disabled] { opacity: .35; }
+#ic-ov .ic-sec { border: 0; border-radius: 14px; padding: 12px 22px; background: #fff; color: #161c45; font-size: 15px; }
+#ic-ov .ic-rng { display: flex; gap: 8px; margin-bottom: 14px; }
+#ic-ov .ic-rng button { flex: 1; border: 0; border-radius: 12px; padding: 10px 4px; background: #fff; color: #161c45; font-size: 13.5px; }
+#ic-ov .ic-rng button.on { background: #252e6b; color: #fff; }
+#ic-ov .ic-status { text-align: center; padding: 40px 0; opacity: .65; font-size: 15px; }
+#ic-ov .ic-sum { display: flex; gap: 10px; margin-bottom: 8px; }
+#ic-ov .ic-sum > div { flex: 1; background: #161c45; color: #fff; border-radius: 18px; padding: 14px 16px; }
+#ic-ov .ic-n { font-size: 22px; font-weight: 700; }
+#ic-ov .ic-l { font-size: 12.5px; opacity: .65; margin-top: 2px; }
+#ic-ov .ic-acts { display: flex; gap: 16px; padding: 6px 4px 10px; }
+#ic-ov .ic-lnk { border: 0; background: none; color: #252e6b; font-size: 14px; padding: 0; opacity: .75; }
+#ic-ov .ic-list { background: #fff; border-radius: 18px; overflow: hidden; margin-bottom: 14px; }
+#ic-ov .ic-row { display: flex; align-items: center; gap: 12px; padding: 13px 14px; border-bottom: 1px solid #eef0f7; }
+#ic-ov .ic-row:last-child { border-bottom: 0; }
+#ic-ov .ic-ck { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid #c9cde3; flex: none; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; }
+#ic-ov .ic-row.on .ic-ck { background: #2c5545; border-color: #2c5545; }
+#ic-ov .ic-row.nofile { opacity: .55; }
+#ic-ov .ic-mid { flex: 1; min-width: 0; }
+#ic-ov .ic-v { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ic-ov .ic-s { font-size: 13px; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ic-ov .ic-d { font-size: 12px; opacity: .45; margin-top: 2px; }
+#ic-ov .ic-a { font-size: 15px; font-weight: 600; flex: none; }
+#ic-ov .ic-foot { position: sticky; bottom: 0; padding-top: 6px; }
+#ic-ov .ic-who { text-align: center; font-size: 12px; opacity: .45; margin-top: 12px; }
+#ic-ov .ic-who a { text-decoration: underline; }

@@ -11735,6 +11735,7 @@ window.spLobbyAdd = function() {
     { label: 'לשלוח מתי אני פנוי', run: () => freeTimesOpen() },
     { label: 'לקבוע מהודעה שהעתקתי', run: () => offerPaste() },
     { label: 'הפקה חדשה', run: () => { chooseMode('business'); showPage('productions'); setTimeout(() => prodOpenAddModal(), 120); } },
+    { label: 'איסוף חשבוניות', run: () => invoiceCollectOpen() },
     { label: 'מטרה לחודש', run: () => spGoalOpen() }
   ]);
 };
@@ -21206,6 +21207,7 @@ async function _gcalHandleAuthCallback(rawUrl) {
   const err  = p.get('error');
   const code = p.get('code');
   const state= p.get('state');
+  if (String(state || '').startsWith('gm_')) return _icHandleAuth(p); // v689 invoice collector
   const expected = sessionStorage.getItem('gcal_w_state') || '';
   sessionStorage.removeItem('gcal_w_state');
 
@@ -23709,3 +23711,204 @@ function renderDaily() {
     uploadMusicAudio(fakeEvt, _curMusicType, _curMusicId);
   });
 })();
+// ════════════════════════════════════════════════════════════════
+// v689 איסוף חשבוניות — collects expense invoices from Gmail that are
+// addressed to Elior (name / ת.ז. 214329674) and hands them to the accountant
+// as a ready Gmail draft with every PDF attached.
+// Google OAuth (code flow) reuses the calendar's Safari → oauth-callback →
+// ravidstudio:// path; tokens stay on this device only.
+// ════════════════════════════════════════════════════════════════
+const IC_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose';
+const IC_REDIRECT = 'https://djeliorravid-crypto.github.io/elior-studio-app/oauth-callback.html';
+const IC_ME = ['אליאור רביד', 'אליאור', '214329674'];
+let _ic = { items: [], sel: {}, busy: false, range: 'year' };
+
+async function _icHttp(method, url, { headers, data, form } = {}) {
+  const CH = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorHttp;
+  const h = Object.assign({}, headers || {});
+  let body = data;
+  if (form) { h['Content-Type'] = 'application/x-www-form-urlencoded'; body = new URLSearchParams(form).toString(); }
+  if (CH && CH.request) {
+    const r = await CH.request({ url, method, headers: h, data: body });
+    let j = r.data; if (typeof j === 'string') { try { j = JSON.parse(j); } catch (_) {} }
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, json: j };
+  }
+  const r = await fetch(url, { method, headers: h, body: typeof body === 'object' && !form ? JSON.stringify(body) : body });
+  let j = null; try { j = await r.json(); } catch (_) {}
+  return { ok: r.ok, status: r.status, json: j };
+}
+function _icTok() { try { return JSON.parse(localStorage.getItem('ic_tokens') || 'null'); } catch (_) { return null; } }
+async function _icAccess() {
+  const t = _icTok(); if (!t) return null;
+  if (Date.now() < t.exp) return t.at;
+  const r = await _icHttp('POST', 'https://oauth2.googleapis.com/token', { form: {
+    client_id: localStorage.getItem('gcal_w_client_id') || '', client_secret: localStorage.getItem('gcal_w_client_secret') || '',
+    refresh_token: t.rt, grant_type: 'refresh_token' } });
+  if (!r.ok || !r.json || !r.json.access_token) return null;
+  localStorage.setItem('ic_tokens', JSON.stringify({ at: r.json.access_token, rt: t.rt, exp: Date.now() + (r.json.expires_in || 3600) * 1000 - 60000 }));
+  return r.json.access_token;
+}
+function _icConnect() {
+  const cid = (localStorage.getItem('gcal_w_client_id') || '').trim(), cs = (localStorage.getItem('gcal_w_client_secret') || '').trim();
+  if (!cid || !cs) { _icSetup(); return; }
+  const state = 'gm_' + Math.random().toString(36).slice(2);
+  sessionStorage.setItem('ic_state', state);
+  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: cid, redirect_uri: IC_REDIRECT,
+    response_type: 'code', scope: IC_SCOPE, access_type: 'offline', prompt: 'consent', state }).toString();
+  const B = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser;
+  if (B) B.open({ url, presentationStyle: 'popover' }).catch(() => window.open(url, '_blank')); else window.open(url, '_blank');
+}
+function _icSetup() {
+  spentSheet('חיבור ל-Gmail — פעם אחת', 'כדי לקרוא חשבוניות מהמייל צריך מפתח גוגל אישי שלך. נכנסים ל-console.cloud.google.com, מפעילים את Gmail API, יוצרים "OAuth client" מסוג Web ומוסיפים כתובת חזרה: ' + IC_REDIRECT + ' — ואז מדביקים כאן את שני הערכים.', [
+    { label: 'להדביק את המפתחות', pri: true, run: () => spFlowOpen({ title: 'מפתח גוגל', vals: { a: localStorage.getItem('gcal_w_client_id') || '', b: '' },
+      steps: [{ k: 'a', type: 'text', q: 'Client ID', ph: '…apps.googleusercontent.com', req: 'הדבק את ה-Client ID' },
+              { k: 'b', type: 'text', q: 'Client secret', ph: 'GOCSPX-…', req: 'הדבק את ה-secret' }],
+      onSave: v => { localStorage.setItem('gcal_w_client_id', String(v.a).trim()); localStorage.setItem('gcal_w_client_secret', String(v.b).trim()); _icConnect(); } }) },
+    { label: 'סגור', run: () => {} }]);
+}
+async function _icHandleAuth(p) {
+  const st = p.get('state'), exp = sessionStorage.getItem('ic_state'); sessionStorage.removeItem('ic_state');
+  if (p.get('error')) { toast('החיבור לגוגל בוטל'); return; }
+  if (!p.get('code') || (exp && st !== exp)) { toast('החיבור לא אושר, נסה שוב'); return; }
+  const r = await _icHttp('POST', 'https://oauth2.googleapis.com/token', { form: {
+    client_id: localStorage.getItem('gcal_w_client_id') || '', client_secret: localStorage.getItem('gcal_w_client_secret') || '',
+    code: p.get('code'), redirect_uri: IC_REDIRECT, grant_type: 'authorization_code' } });
+  if (!r.ok || !r.json || !r.json.access_token) { toast('גוגל לא אישר: ' + ((r.json && (r.json.error_description || r.json.error)) || r.status)); return; }
+  localStorage.setItem('ic_tokens', JSON.stringify({ at: r.json.access_token, rt: r.json.refresh_token, exp: Date.now() + (r.json.expires_in || 3600) * 1000 - 60000 }));
+  try { const u = await _icHttp('GET', 'https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + r.json.access_token } }); if (u.json && u.json.email) localStorage.setItem('ic_email', u.json.email); } catch (_) {}
+  spDone('מחובר ל-Gmail', '', 'אוסף עכשיו את החשבוניות');
+  invoiceCollectOpen(); setTimeout(_icScan, 400);
+}
+
+function _icRange() {
+  const n = new Date(), y = n.getFullYear(), m = n.getMonth();
+  const f = d => d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
+  if (_ic.range === '2m') { return { a: new Date(y, m - 2, 1), b: new Date(y, m, 1), label: 'חודשיים קודמים' }; }
+  if (_ic.range === 'last') return { a: new Date(y - 1, 0, 1), b: new Date(y, 0, 1), label: 'שנה שעברה' };
+  return { a: new Date(y, 0, 1), b: new Date(y, m, n.getDate() + 1), label: 'מתחילת השנה' };
+}
+function _icQuery() {
+  const r = _icRange(), f = d => d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
+  return '("אליאור רביד" OR אליאור OR 214329674) (חשבונית OR קבלה OR "חשבונית מס" OR invoice OR receipt OR "אישור תשלום") -in:sent -in:drafts -from:me after:' + f(r.a) + ' before:' + f(r.b);
+}
+function _icHdr(hs, n) { const x = (hs || []).find(h => h.name.toLowerCase() === n); return x ? x.value : ''; }
+function _icFiles(part, out) {
+  if (!part) return out;
+  if (part.filename && part.body && part.body.attachmentId && /pdf|image/i.test(part.mimeType || '') ) out.push({ name: part.filename, mime: part.mimeType, id: part.body.attachmentId, size: part.body.size || 0 });
+  (part.parts || []).forEach(p => _icFiles(p, out));
+  return out;
+}
+function _icAmount(t) {
+  const m = String(t || '').replace(/,/g, '').match(/(?:₪|ש"ח|ש״ח|NIS|ILS)\s*([0-9]+(?:\.[0-9]{1,2})?)|([0-9]+(?:\.[0-9]{1,2})?)\s*(?:₪|ש"ח|ש״ח|NIS|ILS)/i);
+  return m ? Number(m[1] || m[2]) : 0;
+}
+async function _icScan() {
+  if (_ic.busy) return; _ic.busy = true; _ic.items = []; _ic.sel = {}; _icDraw('מחפש במייל…');
+  try {
+    const at = await _icAccess(); if (!at) { _ic.busy = false; localStorage.removeItem('ic_tokens'); _icDraw(); return; }
+    const H = { Authorization: 'Bearer ' + at };
+    let ids = [], pt = '';
+    for (let i = 0; i < 6; i++) {
+      const r = await _icHttp('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=' + encodeURIComponent(_icQuery()) + (pt ? '&pageToken=' + pt : ''), { headers: H });
+      if (!r.ok) throw new Error((r.json && r.json.error && r.json.error.message) || ('Gmail ' + r.status));
+      ids = ids.concat(((r.json && r.json.messages) || []).map(m => m.id)); pt = r.json && r.json.nextPageToken; if (!pt) break;
+    }
+    _icDraw('נמצאו ' + ids.length + ' מיילים, קורא…');
+    const out = [];
+    for (let i = 0; i < ids.length; i += 8) {
+      const chunk = await Promise.all(ids.slice(i, i + 8).map(id => _icHttp('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + id + '?format=full&fields=id,snippet,internalDate,payload(headers,filename,mimeType,body(attachmentId,size),parts(filename,mimeType,body(attachmentId,size),parts(filename,mimeType,body(attachmentId,size),parts(filename,mimeType,body(attachmentId,size)))))', { headers: H }).catch(() => null)));
+      chunk.forEach(r => {
+        const m = r && r.ok && r.json; if (!m) return;
+        const from = _icHdr(m.payload && m.payload.headers, 'from'), subj = _icHdr(m.payload && m.payload.headers, 'subject');
+        const vendor = (from.replace(/<.*>/, '').replace(/"/g, '').trim()) || from;
+        if (/אליאור רביד|ravid studio/i.test(vendor)) return; // documents he issued himself are income, not expenses
+        out.push({ id: m.id, vendor, subj, date: Number(m.internalDate) || 0, amount: _icAmount(subj + ' ' + m.snippet), files: _icFiles(m.payload, []), snippet: m.snippet || '' });
+      });
+      _icDraw('קורא… ' + Math.min(i + 8, ids.length) + '/' + ids.length);
+    }
+    out.sort((a, b) => b.date - a.date);
+    _ic.items = out; out.forEach(x => { if (x.files.length) _ic.sel[x.id] = true; });
+  } catch (e) { toast('שגיאה מ-Gmail: ' + String(e.message || e).slice(0, 90)); }
+  _ic.busy = false; _icDraw();
+}
+
+window.invoiceCollectOpen = function () {
+  let ov = document.getElementById('ic-ov');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'ic-ov'; document.body.appendChild(ov); }
+  ov.classList.add('open'); _icDraw();
+};
+window.icClose = function () { const ov = document.getElementById('ic-ov'); if (ov) ov.classList.remove('open'); };
+window.icRange = function (r) { _ic.range = r; _icScan(); };
+window.icToggle = function (id) { _ic.sel[id] = !_ic.sel[id]; _icDraw(); };
+window.icAll = function (on) { _ic.items.forEach(x => { if (x.files.length) _ic.sel[x.id] = !!on; }); _icDraw(); };
+window.icOpenMail = function (id) { window.open('https://mail.google.com/mail/u/0/#all/' + id, '_blank'); };
+
+function _icDraw(status) {
+  const ov = document.getElementById('ic-ov'); if (!ov) return;
+  const conn = !!_icTok(), r = _icRange(), p2 = n => String(n).padStart(2, '0');
+  const sel = _ic.items.filter(x => _ic.sel[x.id]), sum = sel.reduce((s, x) => s + (x.amount || 0), 0);
+  const nf = n => n ? '₪' + Math.round(n).toLocaleString('he-IL') : '';
+  let h = '<div class="ic-top"><button class="ic-x" onclick="icClose()">✕</button><div class="ic-t">איסוף חשבוניות</div><div></div></div>';
+  if (!conn) {
+    h += '<div class="ic-empty"><div class="ic-big">כל חשבוניות ההוצאה שלך, מהמייל, במקום אחד</div><div class="ic-sub">מחפש מיילים עם חשבונית או קבלה על שם אליאור רביד או ת.ז. 214329674, ומכין לרואה החשבון טיוטה עם כל הקבצים.</div>'
+      + '<button class="ic-pri" onclick="_icConnect()">להתחבר ל-Gmail</button><div class="ic-note">גישת קריאה למייל ויצירת טיוטה בלבד. שום דבר לא נשלח בלי שתלחץ שליחה בעצמך.</div></div>';
+    ov.innerHTML = h; return;
+  }
+  h += '<div class="ic-rng">' + [['2m', 'חודשיים קודמים'], ['year', 'מתחילת השנה'], ['last', 'שנה שעברה']].map(([k, l]) => '<button class="' + (_ic.range === k ? 'on' : '') + '" onclick="icRange(\'' + k + '\')">' + l + '</button>').join('') + '</div>';
+  if (status || _ic.busy) { h += '<div class="ic-status">' + _escape(status || 'עובד…') + '</div>'; }
+  else if (!_ic.items.length) { h += '<div class="ic-empty"><div class="ic-sub">לא נמצאו חשבוניות בתקופה הזו.</div><button class="ic-sec" onclick="_icScan()">לחפש שוב</button></div>'; }
+  else {
+    h += '<div class="ic-sum"><div><div class="ic-n">' + sel.length + '</div><div class="ic-l">חשבוניות נבחרו</div></div><div><div class="ic-n">' + (nf(sum) || '—') + '</div><div class="ic-l">סכום שזוהה</div></div></div>';
+    h += '<div class="ic-acts"><button class="ic-lnk" onclick="icAll(1)">לבחור הכל</button><button class="ic-lnk" onclick="icAll(0)">לנקות</button></div><div class="ic-list">';
+    h += _ic.items.map(x => { const d = new Date(x.date), on = !!_ic.sel[x.id], f = x.files.length;
+      return '<div class="ic-row' + (on ? ' on' : '') + (f ? '' : ' nofile') + '" onclick="' + (f ? 'icToggle(\'' + x.id + '\')' : 'icOpenMail(\'' + x.id + '\')') + '"><div class="ic-ck">' + (on ? '✓' : '') + '</div>'
+        + '<div class="ic-mid"><div class="ic-v">' + _escape(x.vendor.slice(0, 40)) + '</div><div class="ic-s">' + _escape(x.subj.slice(0, 60)) + '</div><div class="ic-d">' + d.getDate() + '.' + (d.getMonth() + 1) + '.' + String(d.getFullYear()).slice(2) + (f ? ' · ' + f + ' קבצים' : ' · בלי קובץ מצורף — לחיצה פותחת את המייל') + '</div></div>'
+        + '<div class="ic-a">' + nf(x.amount) + '</div></div>'; }).join('');
+    h += '</div><div class="ic-foot"><button class="ic-pri" ' + (sel.length ? '' : 'disabled') + ' onclick="icSendAccountant()">להכין מייל לרואה החשבון (' + sel.length + ')</button></div>';
+  }
+  h += '<div class="ic-who">' + _escape(localStorage.getItem('ic_email') || '') + ' · <a onclick="icDisconnect()">להתנתק</a></div>';
+  ov.innerHTML = h;
+}
+window.icDisconnect = function () { localStorage.removeItem('ic_tokens'); localStorage.removeItem('ic_email'); _ic.items = []; _icDraw(); };
+
+function _b64urlToStd(s) { s = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return s; }
+function _icB64(str) { return btoa(unescape(encodeURIComponent(str))); }
+function _icWrap(b64) { return b64.replace(/(.{76})/g, '$1\r\n'); }
+window.icSendAccountant = function () {
+  const saved = localStorage.getItem('accountant_email') || '';
+  spFlowOpen({ title: 'מייל לרואה החשבון', vals: { e: saved },
+    steps: [{ k: 'e', type: 'text', q: 'מה המייל של רואה החשבון?', ph: 'name@office.co.il', req: 'כתוב מייל' }],
+    onSave: v => { const e = String(v.e || '').trim(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { toast('המייל לא נראה תקין'); return; }
+      localStorage.setItem('accountant_email', e); _icBuildDrafts(e); } });
+};
+async function _icBuildDrafts(to) {
+  const at = await _icAccess(); if (!at) { toast('צריך להתחבר שוב ל-Gmail'); localStorage.removeItem('ic_tokens'); _icDraw(); return; }
+  const H = { Authorization: 'Bearer ' + at };
+  const sel = _ic.items.filter(x => _ic.sel[x.id]).sort((a, b) => a.date - b.date), r = _icRange();
+  const csv = '﻿תאריך,ספק,נושא,סכום שזוהה\n' + sel.map(x => { const d = new Date(x.date); return [d.getDate() + '.' + (d.getMonth() + 1) + '.' + d.getFullYear(), x.vendor, x.subj, x.amount || ''].map(c => '"' + String(c).replace(/"/g, '""') + '"').join(','); }).join('\n');
+  const LIMIT = 18 * 1024 * 1024; let batches = [[]], size = 0;
+  sel.forEach(x => { const s = x.files.reduce((a, f) => a + f.size, 0) * 1.37; if (size + s > LIMIT && batches[batches.length - 1].length) { batches.push([]); size = 0; } batches[batches.length - 1].push(x); size += s; });
+  let made = 0;
+  for (let bi = 0; bi < batches.length; bi++) {
+    _icDraw('מכין טיוטה ' + (bi + 1) + '/' + batches.length + '…');
+    const B = 'mz' + Math.random().toString(36).slice(2), subj = 'חשבוניות הוצאה · אליאור רביד · ' + r.label + (batches.length > 1 ? ' (' + (bi + 1) + '/' + batches.length + ')' : '');
+    let mime = 'To: ' + to + '\r\nSubject: =?UTF-8?B?' + _icB64(subj) + '?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="' + B + '"\r\n\r\n'
+      + '--' + B + '\r\nContent-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n' + _icWrap(_icB64('שלום,\nמצורפות חשבוניות ההוצאה (' + r.label + ').\n' + batches[bi].length + ' מסמכים.' + (bi === 0 ? ' מצורף גם קובץ סיכום.' : '') + '\n\nאליאור רביד\nת.ז. 214329674')) + '\r\n';
+    if (bi === 0) mime += '--' + B + '\r\nContent-Type: text/csv; charset="UTF-8"; name="summary.csv"\r\nContent-Disposition: attachment; filename="summary.csv"\r\nContent-Transfer-Encoding: base64\r\n\r\n' + _icWrap(_icB64(csv)) + '\r\n';
+    for (const x of batches[bi]) for (const f of x.files) {
+      const a = await _icHttp('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + x.id + '/attachments/' + f.id, { headers: H });
+      if (!a.ok || !a.json || !a.json.data) continue;
+      const d = new Date(x.date), nm = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + x.vendor.replace(/[\\/:*?"<>|]/g, '').slice(0, 30) + ' - ' + f.name;
+      mime += '--' + B + '\r\nContent-Type: ' + f.mime + '; name="=?UTF-8?B?' + _icB64(nm) + '?="\r\nContent-Disposition: attachment; filename="=?UTF-8?B?' + _icB64(nm) + '?="\r\nContent-Transfer-Encoding: base64\r\n\r\n' + _icWrap(_b64urlToStd(a.json.data)) + '\r\n';
+    }
+    mime += '--' + B + '--';
+    const up = await _icHttp('POST', 'https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=media', { headers: Object.assign({ 'Content-Type': 'message/rfc822' }, H), data: mime });
+    if (up.ok) made++; else toast('טיוטה ' + (bi + 1) + ' לא נוצרה: ' + ((up.json && up.json.error && up.json.error.message) || up.status));
+  }
+  _icDraw();
+  if (made) {
+    spDone(made > 1 ? made + ' טיוטות מוכנות' : 'הטיוטה מוכנה', '', 'ב-Gmail, בתיקיית טיוטות. בודקים ולוחצים שליחה');
+    setTimeout(() => spentSheet('המייל מוכן ב-Gmail', 'נמען: ' + to + ' · ' + sel.length + ' חשבוניות + קובץ סיכום. נשאר רק לפתוח ולשלוח.', [
+      { label: 'לפתוח את הטיוטות ב-Gmail', pri: true, run: () => window.open('https://mail.google.com/mail/u/0/#drafts', '_blank') }, { label: 'סגור', run: () => {} }]), 1800);
+  }
+}
