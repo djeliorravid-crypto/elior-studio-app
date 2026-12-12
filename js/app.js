@@ -222,6 +222,7 @@ function initFirebase() {
       const cloudData = root.studio_data || {};
       const cloudMeta = root.studio_meta || {};
       ALL_KEYS.forEach(key => {
+        if (_pending[key]) _dropStalePending(key, parseInt(cloudMeta[key] || '0', 10));
         if (_pending[key]) {
           // pending changes from a previous session. Only "newer than cloud"
           // if they really are — otherwise merge (6.10, see _syncMerge).
@@ -383,6 +384,20 @@ function _syncStashConflict(key, data, ts) {
     localStorage.setItem('_sync_conflicts', JSON.stringify(c.slice(-6)));
   } catch (_) {}
 }
+// v694: a computer that sat closed for days must never push its old copy over the phone's
+// newer data (a union merge would bring back incomes the phone deleted). On a desktop
+// device only: an unsent change that is older than the cloud and more than 12h old is set
+// aside (kept in _sync_conflicts) and the cloud copy is taken instead. Phone: unchanged.
+function _isDeskDev() { try { const c = document.documentElement.classList; return c.contains('desk') || c.contains('mac-app'); } catch (_) { return false; } }
+function _dropStalePending(key, cloudTs) {
+  const p0 = _pending[key]; if (!p0 || !_isDeskDev()) return false;
+  const pTs = p0.ts || 0;
+  if (!(cloudTs > pTs && Date.now() - pTs > 12 * 3600e3)) return false;
+  _syncStashConflict(key, p0.data, pTs);
+  delete _pending[key]; _savePending();
+  try { localStorage.setItem('s_' + key + '_ts', '0'); } catch (_) {}   // forces a fresh pull of this key
+  return true;
+}
 function _pushKey(key) {
   if (!firebaseDB || !_pending[key]) return;
   const snap0 = _pending[key];
@@ -393,6 +408,7 @@ function _pushKey(key) {
     .then(async cloudTsRaw => {
       if (_pending[key] !== snap0) return;                    // superseded by a newer save
       const cloudTs = parseInt(cloudTsRaw || '0', 10), myTs = snap0.ts || 0;
+      if (_dropStalePending(key, cloudTs)) { try { _syncFromCloud('מחשב: לוקח את הנתונים העדכניים'); } catch (_) {} return; }
       const base = parseInt(localStorage.getItem('s_' + key + '_base') || '0', 10);
       // conflict = the cloud changed since the copy this edit was made on
       if (cloudTs > 0 && base > 0 && cloudTs > base && cloudTs !== myTs) {
@@ -441,7 +457,9 @@ document.addEventListener('DOMContentLoaded', () => setTimeout(async () => {
   try { const r = await fetch('https://elior-studio-default-rtdb.firebaseio.com/studio_meta/income.json', { cache: 'no-store' }); rest = r.status + ' ' + (await r.text()).slice(0, 20); } catch (e) { rest = 'ERR ' + (e && e.message || e); }
   try { const v = await Promise.race([firebaseDB.ref('studio_meta/income').once('value'), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000))]); sdk = 'ok ' + v.val(); } catch (e) { sdk = 'ERR ' + (e && e.message || e); }
   let li = 0; try { li = load('income').length; } catch (_) {}
-  _netDiag('probe', 'rest=' + rest + ' | sdk=' + sdk + ' | localIncome=' + li + ' | localTs=' + (localStorage.getItem('s_income_ts') || ''));
+  _netDiag('probe', 'rest=' + rest + ' | sdk=' + sdk + ' | localIncome=' + li + ' | localTs=' + (localStorage.getItem('s_income_ts') || '')
+    + ' | cls=' + ['desk', 'mac-app', 'cap-wide-native'].filter(c => document.documentElement.classList.contains(c)).join(',') + ' w=' + window.innerWidth
+    + ' mtp=' + (navigator.maxTouchPoints || 0) + ' ua=' + ((navigator.userAgent.match(/iPhone|iPad|Macintosh/) || ['?'])[0]) + ' pend=' + Object.keys(_pending).length);
 }, 6000));
 const _guardedSnaps = new WeakSet();
 function _pushKeyNow(key) {
@@ -11806,7 +11824,8 @@ window.spLobbyToggleHide = function() {
 // Only html.desk — the phone never runs any of this.
 function _dkScale() {
   if (!document.documentElement.classList.contains('desk')) return;
-  const z = Math.max(1, Math.min(2.2, window.innerWidth / 1700));
+  const base = document.documentElement.classList.contains('mac-app') ? 1.3 : 1;   // the Mac app renders at 77%
+  const z = Math.max(base, Math.min(2.2, window.innerWidth / 1700));
   document.body.style.zoom = String(Math.round(z * 100) / 100);
 }
 function _dkHomeSync() {
