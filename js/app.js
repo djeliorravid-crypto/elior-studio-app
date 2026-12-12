@@ -612,18 +612,21 @@ window.linkStatus = function() {
 // cloud; a computer shows it read-only. Events added on the computer are saved
 // with needsCal and the phone writes them into the real calendar when it opens.
 const _EK_SNAP = 'https://elior-studio-default-rtdb.firebaseio.com/studio_cal/snapshot.json';
+// v698: the phone app running on a Mac must not read/publish the Mac's own calendar — it shows the
+// phone's calendar snapshot like any computer (and never overwrites the phone's snapshot).
+function _calNative() { return !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()) && !document.documentElement.classList.contains('mac-app'); }
 let _ekPubT = 0;
 function ekPublish() {
   clearTimeout(_ekPubT);
   _ekPubT = setTimeout(() => { try {
-    if (!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform())) return;
+    if (!_calNative()) return;
     const ev = (window._eventKitCache || []).map(e => ({ id: e.id, date: e.date, time: e.time, endTime: e.endTime, endDate: e.endDate, title: e.title, allDay: !!e.allDay, calendar: e.calendar }));
     fetch(_EK_SNAP, { method: 'PUT', body: JSON.stringify({ at: Date.now(), events: ev }) }).catch(() => {});
   } catch (_) {} }, 2500);
 }
 async function ekPull() {
   try {
-    if (window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()) return;
+    if (_calNative()) return;
     const s = await fetch(_EK_SNAP, { cache: 'no-store' }).then(r => r.json());
     if (!s || !Array.isArray(s.events)) return;
     const changed = JSON.stringify(s.events) !== JSON.stringify(window._eventKitCache || []);
@@ -636,7 +639,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // phone: write events that were added on a computer into the real calendar
 async function ekFlushDesk() {
   try {
-    if (!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform())) return;
+    if (!_calNative()) return;
     if (!(typeof gcalWriteConnected === 'function' && gcalWriteConnected())) return;
     const all = load('schedule') || [], todo = all.filter(x => x && x.needsCal && !x.gcalEventId && !x.deleted);
     if (!todo.length) return;
@@ -21181,6 +21184,7 @@ function gcalWriteTokens() {
   catch (e) { return null; }
 }
 function _iosCalPlugin() {
+  if (document.documentElement.classList.contains('mac-app')) return null;   // v698: Mac shows the phone's calendar
   return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.IosCalendar;
 }
 function _iosCalGranted() {
