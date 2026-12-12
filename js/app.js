@@ -9961,6 +9961,19 @@ function _syncFromCloud(reason) {
   })();
 }
 
+// v691: live sync — the moment any device saves, every open device pulls it within seconds.
+// The listener only *triggers* the same safe REST refresh above (newer-timestamp wins,
+// local unsaved changes are never overwritten, lists merge by id), so nothing new can be lost.
+(function _liveSync() {
+  if (typeof firebaseDB === 'undefined' || !firebaseDB) { setTimeout(_liveSync, 3000); return; }
+  let first = true, t = 0;
+  const kick = () => {
+    clearTimeout(t);
+    t = setTimeout(function go() { if (_syncRestBusy) { t = setTimeout(go, 1500); return; } _syncFromCloud('שינוי ממכשיר אחר'); }, 900);
+  };
+  try { firebaseDB.ref('studio_meta').on('value', () => { if (first) { first = false; return; } if (document.visibilityState === 'visible') kick(); }); } catch (_) {}
+})();
+
 // Categories that default to a PERSONAL tag on bank debits (Elior
 // 31.7); everything else defaults to business. Always toggleable per
 // transaction via the chip on the row.

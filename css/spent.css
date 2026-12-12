@@ -2371,3 +2371,7 @@ html[data-skin="spent"]:not(.desk) .page.active { padding-bottom: 150px !importa
 #ic-ov .ic-foot { position: sticky; bottom: 0; padding-top: 6px; }
 #ic-ov .ic-who { text-align: center; font-size: 12px; opacity: .45; margin-top: 12px; }
 #ic-ov .ic-who a { text-decoration: underline; }
+
+/* v691 big screens (Studio Display etc.) — computer view only, phone never matches html.desk */
+@media (min-width: 1800px) { html.desk body { zoom: 1.2; } }
+@media (min-width: 2300px) { html.desk body { zoom: 1.35; } }
