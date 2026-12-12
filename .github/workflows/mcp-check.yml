@@ -1,0 +1,29 @@
+# Checks the MCP endpoint for Claude is alive. Prints status codes and counts only (public repo).
+name: MCP check
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          SEND_SECRET: ${{ secrets.SEND_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import os, hashlib, json, urllib.request, urllib.error
+          W = 'https://ravid-whatsapp.djeliorravid.workers.dev/mcp/'
+          key = hashlib.sha256((os.environ['SEND_SECRET'].strip() + '|mcp').encode()).hexdigest()
+          def post(k, body):
+              r = urllib.request.Request(W + k, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'}, method='POST')
+              try:
+                  with urllib.request.urlopen(r, timeout=30) as x: return x.status, json.loads(x.read() or b'null')
+              except urllib.error.HTTPError as e: return e.code, None
+          print('wrong key status:', post('nope', {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize'})[0])
+          s, j = post(key, {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}}); print('initialize:', s, bool(j and j.get('result')))
+          s, j = post(key, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}); print('tools:', s, len((j or {}).get('result', {}).get('tools', [])))
+          for t in ['list_clients', 'list_payments', 'list_schedule', 'whatsapp_waiting']:
+              s, j = post(key, {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': t, 'arguments': {}}})
+              txt = ((j or {}).get('result') or {}).get('content', [{}])[0].get('text', '')
+              try: n = len(json.loads(txt))
+              except Exception: n = 'ERR'
+              print(t, s, 'items=', n)
+          PY
