@@ -457,6 +457,9 @@ document.addEventListener('DOMContentLoaded', () => setTimeout(async () => {
   try { const r = await fetch('https://elior-studio-default-rtdb.firebaseio.com/studio_meta/income.json', { cache: 'no-store' }); rest = r.status + ' ' + (await r.text()).slice(0, 20); } catch (e) { rest = 'ERR ' + (e && e.message || e); }
   try { const v = await Promise.race([firebaseDB.ref('studio_meta/income').once('value'), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000))]); sdk = 'ok ' + v.val(); } catch (e) { sdk = 'ERR ' + (e && e.message || e); }
   let li = 0; try { li = load('income').length; } catch (_) {}
+  try { let n = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += k.length + (localStorage.getItem(k) || '').length; }
+    let wt = 'ok'; try { localStorage.setItem('_qtest', 'x'.repeat(200000)); localStorage.removeItem('_qtest'); } catch (e) { wt = 'FAIL ' + (e && e.name); }
+    _netDiag('store', 'kb=' + Math.round(n * 2 / 1024) + ' keys=' + localStorage.length + ' w200k=' + wt + ' pend=' + Object.keys(_pending).join(',').slice(0, 80) + ' fbReady=' + (typeof firebaseReady !== 'undefined' && firebaseReady)); } catch (e) { _netDiag('store', 'ERR ' + (e && e.message)); }
   _netDiag('probe', 'rest=' + rest + ' | sdk=' + sdk + ' | localIncome=' + li + ' | localTs=' + (localStorage.getItem('s_income_ts') || '')
     + ' | cls=' + ['desk', 'mac-app', 'cap-wide-native'].filter(c => document.documentElement.classList.contains(c)).join(',') + ' w=' + window.innerWidth
     + ' mtp=' + (navigator.maxTouchPoints || 0) + ' ua=' + ((navigator.userAgent.match(/iPhone|iPad|Macintosh/) || ['?'])[0]) + ' pend=' + Object.keys(_pending).length);
@@ -9923,8 +9926,9 @@ function _syncFromCloud(reason) {
   // no error — the exact bug _waPullREST bypasses for the WhatsApp
   // page. This is why a "קבע" event sat in the cloud while the לוז
   // showed nothing until a full cold boot.
-  if (_syncRestBusy) return;
-  _syncRestBusy = true;
+  // v695: never let one hung request block every later refresh
+  if (_syncRestBusy && Date.now() - (window._syncBusyAt || 0) < 60000) return;
+  _syncRestBusy = true; window._syncBusyAt = Date.now();
   (async () => {
     try {
       const meta = await fetch(_DB_REST + '/studio_meta.json', { cache: 'no-store' }).then(r => r.json()) || {};
@@ -9958,6 +9962,7 @@ function _syncFromCloud(reason) {
         } catch (_) {}
       }
       if (changed) { refreshAll(); console.log('🔄', reason); }
+      try { if (_isDeskDev()) _netDiag('pull', 'at=' + new Date().toISOString().slice(11, 19) + ' changed=' + changed + ' income=' + load('income').length + ' pend=' + Object.keys(_pending).length); } catch (_) {}
       // Drain remote-command queue over REST too — the SDK child_added
       // listener rides the same frozen socket, so without this an
       // event's Google-Calendar mirror + "בוצע" receipt waited for a
