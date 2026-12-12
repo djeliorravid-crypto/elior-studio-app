@@ -636,8 +636,32 @@ async function ekPull() {
 }
 document.addEventListener('DOMContentLoaded', () => { setTimeout(ekPull, 2500); setInterval(() => { if (document.visibilityState === 'visible') ekPull(); }, 60000); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') ekPull(); });
+// v699: a computer can't touch the real calendar — it leaves a command the phone carries out when it opens
+const _EK_CMD = 'https://elior-studio-default-rtdb.firebaseio.com/studio_cal/cmd';
+async function ekRemote(op, ekId, f) {
+  const k = String(ekId).replace(/[.#$\[\]\/%:]/g, '_').slice(0, 200);
+  try { await fetch(_EK_CMD + '/' + k + '.json', { method: 'PUT', body: JSON.stringify(Object.assign({ op, ekId, at: Date.now() }, f || {})) }); } catch (_) { toast('אין חיבור — נסה שוב'); return false; }
+  const c = window._eventKitCache || [];
+  if (op === 'del') window._eventKitCache = c.filter(e => e.id !== ekId);
+  else { const e = c.find(x => x.id === ekId); if (e) Object.assign(e, f); }
+  try { fetch(_EK_SNAP, { method: 'PUT', body: JSON.stringify({ at: Date.now(), events: window._eventKitCache }) }); } catch (_) {}
+  toast(op === 'del' ? 'נמחק — יימחק גם מהיומן בטלפון כשהוא ייפתח' : 'עודכן — יתעדכן גם ביומן בטלפון כשהוא ייפתח');
+  return true;
+}
+async function ekRunCmds() {
+  if (!_calNative()) return;
+  const Cal = _iosCalPlugin(); if (!Cal) return;
+  let q = null; try { q = await fetch(_EK_CMD + '.json', { cache: 'no-store' }).then(r => r.json()); } catch (_) {}
+  if (!q || typeof q !== 'object') return;
+  for (const k of Object.keys(q)) { const c = q[k] || {};
+    try { if (c.op === 'del') await Cal.deleteEvent({ eventId: c.ekId });
+      else if (c.op === 'upd') await Cal.updateEvent({ eventId: c.ekId, title: c.title, date: c.date, time: c.time }); } catch (_) {}
+    fetch(_EK_CMD + '/' + k + '.json', { method: 'DELETE' }).catch(() => {}); }
+  try { await gcalRefreshEventKit(); } catch (_) {}
+}
 // phone: write events that were added on a computer into the real calendar
 async function ekFlushDesk() {
+  try { await ekRunCmds(); } catch (_) {}
   try {
     if (!_calNative()) return;
     if (!(typeof gcalWriteConnected === 'function' && gcalWriteConnected())) return;
@@ -20890,6 +20914,7 @@ async function deleteScheduleItem(id) {
   if (typeof id === 'string' && id.indexOf('gcal_ek_') === 0) {
     const ekId = id.substring('gcal_ek_'.length);
     const Cal  = _iosCalPlugin();
+    if (!Cal && ekId) { await ekRemote('del', ekId); renderSchedule(); return; }
     if (Cal && ekId) {
       try { await Cal.deleteEvent({ eventId: ekId }); } catch (e) {}
     }
@@ -20962,6 +20987,7 @@ window.saveScheduleEdit = async function() {
   if (window._editScheduleSource === 'eventkit') {
     const ekId = String(id).replace(/^gcal_ek_/, '');
     const Cal  = _iosCalPlugin();
+    if (!Cal && ekId) { await ekRemote('upd', ekId, { title: newTitle, date: newDate, time: newTime }); renderSchedule(); window.closeScheduleEdit(); return; }
     if (Cal && ekId) {
       try {
         await Cal.updateEvent({
@@ -21011,6 +21037,7 @@ window.deleteFromScheduleEdit = async function() {
   if (window._editScheduleSource === 'eventkit') {
     const ekId = String(id || '').replace(/^gcal_ek_/, '');
     const Cal  = _iosCalPlugin();
+    if (!Cal && ekId) { await ekRemote('del', ekId); renderSchedule(); window.closeScheduleEdit(); return; }
     if (Cal && ekId) {
       try { await Cal.deleteEvent({ eventId: ekId }); } catch (e) {}
     }
@@ -22928,6 +22955,49 @@ function _schedSpent(items, listEl) {
       + '<div class="c" style="background:' + (tints[n % tints.length] === 'violet' ? '#fff' : t[0]) + '"><b>' + _escHtml(it.title) + '</b>' + (it.notes ? '<small>' + _escHtml(String(it.notes).slice(0, 60)) + '</small>' : '') + '</div></div>';
   }
 }
+// v699 computer only: the week as a table — days across, hours down, events as blocks
+function _schedDayItems(day) {
+  const man = (load('schedule') || []).filter(it => it && it.date === day && !it.deleted).map(it => ({ id: it.id, title: it.title, time: it.time || '', end: it.endTime || '', src: 'm' }));
+  const claimed = new Set(man.map(x => String((load('schedule') || []).find(y => y.id === x.id).gcalEventId || '')).filter(Boolean));
+  const ek = (window._eventKitCache || []).filter(e => e && e.date === day && !claimed.has(String(e.id)))
+    .map(e => ({ id: 'gcal_ek_' + e.id, title: e.title, time: e.allDay ? '' : (e.time || ''), end: e.endTime || '', src: 'k' }));
+  return man.concat(ek);
+}
+window.schedWeekGo = function(d) { const c = new Date(_scheduleDate + 'T12:00:00'); c.setDate(c.getDate() + d * 7); _scheduleDate = d === 0 ? dailyDateStr() : dailyDateStr(c); renderSchedule(); };
+window.schedWeekOpen = function(day, id) { _scheduleDate = day; editScheduleItem(id); };
+window.schedWeekAdd = function(day) { _scheduleDate = day; spFlowScheduleAdd(day); };
+function _schedWeekDesk(listEl) {
+  const wk = document.getElementById('fz-week'); if (wk) wk.innerHTML = '';
+  const cur = new Date(_scheduleDate + 'T12:00:00'), st = new Date(cur); st.setDate(cur.getDate() - cur.getDay());
+  const todayK = dailyDateStr(), H0 = 7, H1 = 24, PX = 52, toM = t => /^\d{1,2}:\d{2}$/.test(t || '') ? (+t.split(':')[0]) * 60 + (+t.split(':')[1]) : null;
+  const days = []; for (let i = 0; i < 7; i++) { const d = new Date(st); d.setDate(st.getDate() + i); days.push(d); }
+  const end = days[6], range = st.getMonth() === end.getMonth() ? st.getDate() + '–' + end.getDate() + ' ב' + MONTHS_HE[end.getMonth()] + ' ' + end.getFullYear()
+    : st.getDate() + ' ב' + MONTHS_HE[st.getMonth()] + ' – ' + end.getDate() + ' ב' + MONTHS_HE[end.getMonth()];
+  const tints = [['#eef0fb', '#252e6b'], ['#e6f3ec', '#2c5545'], ['#fdeee6', '#9a4a22'], ['#fdf6dc', '#7a5a07']];
+  let cols = '', allday = '';
+  days.forEach((d, i) => {
+    const k = dailyDateStr(d), list = _schedDayItems(k), timed = [], untimed = [];
+    list.forEach(x => { const a = toM(x.time); if (a === null || a === 0 && !x.end) untimed.push(x); else timed.push(Object.assign(x, { a, b: Math.max(a + 30, toM(x.end) || a + 60) })); });
+    timed.sort((x, y) => x.a - y.a);
+    const lanes = []; timed.forEach(x => { let l = lanes.findIndex(e => e <= x.a); if (l < 0) { l = lanes.length; lanes.push(0); } lanes[l] = x.b; x.l = l; });
+    const n = Math.max(1, lanes.length);
+    allday += '<div class="sw-ad">' + untimed.map((x, j) => '<button class="sw-chip" onclick="schedWeekOpen(\'' + k + '\',\'' + x.id + '\')">' + _escHtml(x.title || '') + '</button>').join('') + '</div>';
+    cols += '<div class="sw-col' + (k === todayK ? ' today' : '') + '" ondblclick="schedWeekAdd(\'' + k + '\')">'
+      + timed.map((x, j) => { const top = (Math.max(x.a, H0 * 60) - H0 * 60) / 60 * PX, h = Math.max(22, (Math.min(x.b, H1 * 60) - Math.max(x.a, H0 * 60)) / 60 * PX - 3), t = tints[(x.src === 'k' ? 0 : 1 + j) % tints.length];
+          return '<button class="sw-ev" style="top:' + top + 'px;height:' + h + 'px;right:calc(' + (x.l * 100 / n) + '% + 3px);width:calc(' + (100 / n) + '% - 6px);background:' + t[0] + ';color:' + t[1] + '" onclick="event.stopPropagation();schedWeekOpen(\'' + k + '\',\'' + x.id + '\')"><b>' + _escHtml(x.title || '') + '</b><small>' + x.time + (x.end ? '–' + x.end : '') + '</small></button>'; }).join('')
+      + (k === todayK ? (() => { const nm = new Date().getHours() * 60 + new Date().getMinutes(); return nm >= H0 * 60 ? '<i class="sw-now" style="top:' + ((nm - H0 * 60) / 60 * PX) + 'px"></i>' : ''; })() : '')
+      + '</div>';
+  });
+  let hours = ''; for (let h = H0; h < H1; h++) hours += '<div class="sw-h" style="height:' + PX + 'px"><span>' + String(h).padStart(2, '0') + ':00</span></div>';
+  listEl.innerHTML = '<div class="sw">'
+    + '<div class="sw-top"><div class="sw-ttl">' + range + '</div><div class="sw-nav"><button onclick="schedWeekGo(-1)" aria-label="שבוע קודם">›</button><button class="sw-today" onclick="schedWeekGo(0)">השבוע</button><button onclick="schedWeekGo(1)" aria-label="שבוע הבא">‹</button>'
+    + '<button class="sw-add" onclick="schedWeekAdd(_scheduleDate)">+ אירוע</button><button class="sw-lnk" onclick="freeTimesOpen()">מתי אני פנוי</button></div></div>'
+    + '<div class="sw-grid"><div class="sw-corner"></div>' + days.map(d => { const k = dailyDateStr(d); return '<div class="sw-dh' + (k === todayK ? ' today' : '') + '"><small>' + ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][d.getDay()] + '</small><b>' + d.getDate() + '</b></div>'; }).join('')
+    + '<div class="sw-corner sw-adl">כל היום</div>' + allday
+    + '<div class="sw-hours">' + hours + '</div>' + cols.replace(/class="sw-col/g, 'style="height:' + ((H1 - H0) * PX) + 'px" class="sw-col') + '</div>'
+    + '<div class="sw-hint">לחיצה על אירוע — עריכה או מחיקה · לחיצה כפולה על יום — אירוע חדש</div>' + _ekStaleNote(todayK) + '</div>';
+  const g = listEl.querySelector('.sw-grid'); if (g && !window._swScrolled) { window._swScrolled = 1; setTimeout(() => { const y = (Math.max(H0, Math.min(new Date().getHours(), 20)) - H0 - 1) * PX; const sc = document.scrollingElement; try { listEl.scrollIntoView(); } catch (_) {} }, 50); }
+}
 function renderSchedule() {
   const listEl  = document.getElementById('schedule-list');
   const labelEl = document.getElementById('schedule-date-label');
@@ -22977,6 +23047,7 @@ function renderSchedule() {
     };
   });
   const items = manualItems.concat(gcalItems).sort((a, b) => a.time.localeCompare(b.time));
+  if (_spSkin() && document.documentElement.classList.contains('desk')) { _schedWeekDesk(listEl); return; }
   if (_spSkin()) { _schedSpent(items, listEl); return; }
 
   if (!items.length) {
