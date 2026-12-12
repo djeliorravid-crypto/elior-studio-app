@@ -49,6 +49,25 @@ const firebaseConfig = {
 let firebaseDB = null;
 let firebaseStorage = null;
 let firebaseReady = false;
+// v696: storage full (the iPhone app on a Mac caps local storage at 5MB) used to make saves fail
+// silently, so a computer could never take the newer cloud data. On a full storage, drop only
+// regenerable copies (local backup — the cloud keeps backups —, sync safety copies, WhatsApp /
+// calendar caches, diagnostics) and retry once. Real data (s_*) is never touched.
+(function () {
+  try {
+    const orig = Storage.prototype.setItem;
+    const FREE = ['_local_backup', '_sync_conflicts', 'wa_raw_cache', 'wa_cache', 'ek_cache_v1', '_tx_diag_log', '_rc_trail', '_fc_before_restore', 'wa_names_cache', 'fx_research', '_tx_processed_urls'];
+    Storage.prototype.setItem = function (k, v) {
+      try { return orig.call(this, k, v); } catch (e) {
+        if (!(e && (e.name === 'QuotaExceededError' || e.code === 22 || e.code === 1014))) throw e;
+        let freed = 0;
+        for (const f of FREE) { if (f === k) continue; const x = this.getItem(f); if (x) { freed += x.length; this.removeItem(f); } }
+        window._lsFreed = (window._lsFreed || 0) + freed;
+        return orig.call(this, k, v);
+      }
+    };
+  } catch (_) {}
+})();
 let _isFirstSync = true;
 
 // ── מיגרציה חד-פעמית — מתקנת נתונים ישנים ──
@@ -221,7 +240,7 @@ function initFirebase() {
       const root = { studio_data: sd.val() || {}, studio_meta: sm.val() || {} };
       const cloudData = root.studio_data || {};
       const cloudMeta = root.studio_meta || {};
-      ALL_KEYS.forEach(key => {
+      ALL_KEYS.forEach(key => { try {
         if (_pending[key]) _dropStalePending(key, parseInt(cloudMeta[key] || '0', 10));
         if (_pending[key]) {
           // pending changes from a previous session. Only "newer than cloud"
@@ -273,7 +292,7 @@ function initFirebase() {
             }
           }
         }
-      });
+      } catch (e) { try { _netDiag('boot-key ' + key, String(e && e.name || e)); } catch (_) {} } });
       firebaseReady = true;
       _isFirstSync = false;
       runMigrations();
@@ -459,7 +478,7 @@ document.addEventListener('DOMContentLoaded', () => setTimeout(async () => {
   let li = 0; try { li = load('income').length; } catch (_) {}
   try { let n = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += k.length + (localStorage.getItem(k) || '').length; }
     let wt = 'ok'; try { localStorage.setItem('_qtest', 'x'.repeat(200000)); localStorage.removeItem('_qtest'); } catch (e) { wt = 'FAIL ' + (e && e.name); }
-    _netDiag('store', 'kb=' + Math.round(n * 2 / 1024) + ' keys=' + localStorage.length + ' w200k=' + wt + ' pend=' + Object.keys(_pending).join(',').slice(0, 80) + ' fbReady=' + (typeof firebaseReady !== 'undefined' && firebaseReady)); } catch (e) { _netDiag('store', 'ERR ' + (e && e.message)); }
+    _netDiag('store', 'kb=' + Math.round(n * 2 / 1024) + ' keys=' + localStorage.length + ' w200k=' + wt + ' pend=' + Object.keys(_pending).join(',').slice(0, 80) + ' fbReady=' + (typeof firebaseReady !== 'undefined' && firebaseReady) + ' freedKB=' + Math.round((window._lsFreed || 0) * 2 / 1024)); } catch (e) { _netDiag('store', 'ERR ' + (e && e.message)); }
   _netDiag('probe', 'rest=' + rest + ' | sdk=' + sdk + ' | localIncome=' + li + ' | localTs=' + (localStorage.getItem('s_income_ts') || '')
     + ' | cls=' + ['desk', 'mac-app', 'cap-wide-native'].filter(c => document.documentElement.classList.contains(c)).join(',') + ' w=' + window.innerWidth
     + ' mtp=' + (navigator.maxTouchPoints || 0) + ' ua=' + ((navigator.userAgent.match(/iPhone|iPad|Macintosh/) || ['?'])[0]) + ' pend=' + Object.keys(_pending).length);
@@ -843,7 +862,7 @@ function autoBackup() {
     // הענן ממילא שומר גיבוי יומי מלא.
     try {
       const snap = JSON.stringify({ date: today, ts: Date.now(), data });
-      if (snap.length < 1500000) localStorage.setItem('_local_backup', snap);
+      if (snap.length < 1500000 && !_isDeskDev()) localStorage.setItem('_local_backup', snap);   // computers: cloud backups only (5MB cap)
       else localStorage.removeItem('_local_backup');
     } catch(e) {}
 
