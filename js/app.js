@@ -488,9 +488,13 @@ function _pushKeyNow(key) {
   if (!firebaseDB || !_pending[key]) return;
   const snap0 = _pending[key];
   if (_isIdList(snap0.data) && !_guardedSnaps.has(snap0)) {
-    Promise.race([firebaseDB.ref('studio_data/' + key).once('value'), new Promise((_, rej) => setTimeout(() => rej(new Error('read timeout')), 15000))]).then(cs => {
+    Promise.race([firebaseDB.ref('studio_data/' + key).once('value'), new Promise((_, rej) => setTimeout(() => rej(new Error('read timeout')), 15000))]).then(async cs => {
       if (_pending[key] !== snap0) return;
       const cv = cs.val(), cloud = Array.isArray(cv) ? cv : cv && typeof cv === 'object' ? Object.values(cv) : [];
+      // v701: items deleted elsewhere (Claude via MCP) must not come back from this device's copy
+      let rdel = {}; try { rdel = await fetch(_SYNC_REST + '/studio_deleted/' + key + '.json', { cache: 'no-store' }).then(r => r.json()) || {}; } catch (_) {}
+      if (rdel && Object.keys(rdel).length) { const n0 = snap0.data.length; snap0.data = snap0.data.filter(x => !(x && rdel[String(x.id).replace(/[.#$\[\]\/]/g, '_')]));
+        if (snap0.data.length !== n0) { try { localStorage.setItem('s_' + key, JSON.stringify(snap0.data)); } catch (_) {} } }
       const mine = new Set(snap0.data.map(x => String(x && x.id))), dl = _delLog(key);
       const keep = cloud.filter(x => x && x.id != null && !mine.has(String(x.id)) && !dl[String(x.id)] && !x.deleted);
       if (keep.length) {

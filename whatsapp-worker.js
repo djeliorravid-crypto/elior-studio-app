@@ -1831,7 +1831,13 @@ const MCP_TOOLS = [
   { name: 'add_client', description: 'WRITE: add a client.', inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string' }, phone: { type: 'string' }, notes: { type: 'string' } } } },
   { name: 'update_client', description: 'WRITE: change a client (id from list_clients): name / phone / notes / status.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, name: { type: 'string' }, phone: { type: 'string' }, notes: { type: 'string' }, status: { type: 'string' } } } },
   { name: 'add_task', description: 'WRITE: add a task for today or a given day.', inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, date: { type: 'string' } } } },
-  { name: 'update_production', description: 'WRITE: change a production (id from list_productions): status / stage / notes.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, status: { type: 'string' }, stage: { type: 'string' }, notes: { type: 'string' } } } },
+  { name: 'update_production', description: 'WRITE: edit a production (id from list_productions): title, client, status, stage, lane, notes, price.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, title: { type: 'string' }, client: { type: 'string' }, status: { type: 'string' }, stage: { type: 'string' }, lane: { type: 'string' }, notes: { type: 'string' }, price: { type: 'number' } } } },
+  { name: 'list_tasks', description: 'Daily tasks (open and done) between two dates (YYYY-MM-DD).', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, open_only: { type: 'boolean' } } } },
+  { name: 'update_payment', description: 'WRITE: edit a payment (id from list_payments): date, amount, description, client, category, status.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, date: { type: 'string' }, amount: { type: 'number' }, description: { type: 'string' }, client: { type: 'string' }, category: { type: 'string' }, status: { type: 'string', enum: ['pending', 'paid', 'overdue'] } } } },
+  { name: 'update_expense', description: 'WRITE: edit an expense (id from list_expenses): description, amount, date, category, paid.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, description: { type: 'string' }, amount: { type: 'number' }, date: { type: 'string' }, category: { type: 'string' }, paid: { type: 'boolean' } } } },
+  { name: 'add_production', description: 'WRITE: add a production.', inputSchema: { type: 'object', required: ['title'], properties: { title: { type: 'string' }, client: { type: 'string' }, status: { type: 'string' }, price: { type: 'number' }, notes: { type: 'string' } } } },
+  { name: 'set_task_done', description: 'WRITE: mark a task (id from list_tasks) done or not done.', inputSchema: { type: 'object', required: ['id', 'done'], properties: { id: { type: 'string' }, done: { type: 'boolean' } } } },
+  { name: 'delete_item', description: 'WRITE / DESTRUCTIVE: delete one record by id. kind = payment | expense | event | client | task | production. Requires confirm: true. Ask Elior first. A copy of the deleted record is kept in the audit log.', inputSchema: { type: 'object', required: ['kind', 'id', 'confirm'], properties: { kind: { type: 'string', enum: ['payment', 'expense', 'event', 'client', 'task', 'production'] }, id: { type: 'string' }, confirm: { type: 'boolean' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
 // ids returned by the read tools so Claude can refer to items
@@ -1862,7 +1868,7 @@ async function mcpTool(name, a) {
   if (name === 'list_schedule') {
     const [m, snap] = await Promise.all([dbGet('/studio_data/schedule.json'), dbGet('/studio_cal/snapshot.json')]);
     const app = asList(m).filter(x => !x.deleted && inRange(x.date, a.from, a.to)).map(x => ({ id: x.id, source: 'app', date: x.date, time: x.time, end: x.endTime || '', title: x.title, notes: x.notes || '' }));
-    const cal = asList(snap && snap.events).filter(x => inRange(x.date, a.from, a.to)).map(x => ({ source: 'calendar', date: x.date, time: x.allDay ? '' : x.time, end: x.endTime || '', title: x.title }));
+    const cal = asList(snap && snap.events).filter(x => inRange(x.date, a.from, a.to)).map(x => ({ id: 'gcal_ek_' + x.id, source: 'calendar', date: x.date, time: x.allDay ? '' : x.time, end: x.endTime || '', title: x.title }));
     return app.concat(cal).sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
   }
   if (name === 'list_productions') {
@@ -1922,7 +1928,54 @@ async function mcpTool(name, a) {
   }
   if (name === 'update_production') {
     return dbEditList('productions', L => { const x = L.find(i => i.id === a.id); if (!x) return null;
-      ['status', 'stage', 'notes'].forEach(k => { if (a[k] !== undefined) x[k] = a[k]; }); x._u = now; return { list: L, id: x.id }; }, 'update_production');
+      ['status', 'stage', 'lane', 'notes', 'price'].forEach(k => { if (a[k] !== undefined) x[k] = a[k]; });
+      if (a.title !== undefined) { x.title = a.title; x.name = a.title; } if (a.client !== undefined) { x.client = a.client; x.clientName = a.client; }
+      x._u = now; return { list: L, id: x.id }; }, 'update_production');
+  }
+  if (name === 'list_tasks') {
+    return asList(await dbGet('/studio_data/daily_tasks.json')).filter(t => !t.deleted && inRange(t.date, a.from, a.to) && (!a.open_only || !t.done))
+      .map(t => ({ id: t.id, date: t.date, text: t.text, done: !!t.done }));
+  }
+  if (name === 'update_payment') {
+    if (a.date !== undefined && !isDate(a.date)) throw new Error('date must be YYYY-MM-DD');
+    if (a.amount !== undefined && !(Number(a.amount) > 0)) throw new Error('amount must be > 0');
+    return dbEditList('income', L => { const x = L.find(i => i.id === a.id); if (!x) return null;
+      const before = { date: x.date, amount: x.amount, status: x.status };
+      if (a.date !== undefined) x.date = a.date; if (a.amount !== undefined) x.amount = Number(a.amount);
+      if (a.description !== undefined) x.description = a.description; if (a.category !== undefined) x.category = a.category;
+      if (a.client !== undefined) { x.client = a.client; x.clientName = a.client; }
+      if (a.status !== undefined) { x.status = a.status; if (a.status === 'paid' && !x.paidAt) x.paidAt = new Date(now).toISOString(); }
+      x._u = now; return { list: L, id: x.id, before }; }, 'update_payment');
+  }
+  if (name === 'update_expense') {
+    if (a.date !== undefined && !isDate(a.date)) throw new Error('date must be YYYY-MM-DD');
+    if (a.amount !== undefined && !(Number(a.amount) > 0)) throw new Error('amount must be > 0');
+    return dbEditList('expenses', L => { const x = L.find(i => i.id === a.id); if (!x) return null;
+      ['description', 'date', 'category', 'paid'].forEach(k => { if (a[k] !== undefined) x[k] = a[k]; }); if (a.amount !== undefined) x.amount = Number(a.amount);
+      x._u = now; return { list: L, id: x.id }; }, 'update_expense');
+  }
+  if (name === 'add_production') {
+    if (!String(a.title || '').trim()) throw new Error('need title');
+    return dbEditList('productions', L => { const id = nid(); L.push({ id, title: a.title, name: a.title, client: a.client || '', clientName: a.client || '', status: a.status || 'active', price: Number(a.price) || 0, notes: a.notes || '', createdAt: new Date(now).toISOString(), via: 'claude', _u: now }); return { list: L, id }; }, 'add_production');
+  }
+  if (name === 'set_task_done') {
+    return dbEditList('daily_tasks', L => { const x = L.find(i => i.id === a.id); if (!x) return null; x.done = !!a.done; x._u = now; return { list: L, id: x.id }; }, 'set_task_done');
+  }
+  if (name === 'delete_item') {
+    if (a.confirm !== true) throw new Error('confirm must be true — ask Elior first');
+    const KEY = { payment: 'income', expense: 'expenses', event: 'schedule', client: 'clients', task: 'daily_tasks', production: 'productions' }[a.kind];
+    if (!KEY) throw new Error('unknown kind');
+    if (a.kind === 'event' && String(a.id).startsWith('gcal_ek_')) {   // a phone-calendar event: the phone deletes it when it opens
+      const ek = String(a.id).slice(8), k = ek.replace(/[.#$\[\]\/%:]/g, '_').slice(0, 200);
+      await fetch(DBR + '/studio_cal/cmd/' + k + '.json', { method: 'PUT', body: JSON.stringify({ op: 'del', ekId: ek, at: now }) });
+      await fetch(DBR + '/studio_audit/mcp.json', { method: 'POST', body: JSON.stringify({ at: now, key: 'calendar', what: 'delete_item calendar', id: ek }) }).catch(() => {});
+      return { ok: true, note: 'will be removed from the phone calendar when the phone app opens' };
+    }
+    let gone = null;
+    const res = await dbEditList(KEY, L => { const i = L.findIndex(x => x.id === a.id); if (i < 0) return null; gone = L[i]; L.splice(i, 1); return { list: L, id: a.id }; }, 'delete_item ' + a.kind);
+    await fetch(DBR + '/studio_audit/mcp_deleted.json', { method: 'POST', body: JSON.stringify({ at: now, key: KEY, item: gone }) }).catch(() => {});
+    await fetch(DBR + '/studio_deleted/' + KEY + '/' + String(a.id).replace(/[.#$\[\]\/]/g, '_') + '.json', { method: 'PUT', body: String(now) }).catch(() => {});
+    return res;
   }
   throw new Error('unknown tool');
 }
