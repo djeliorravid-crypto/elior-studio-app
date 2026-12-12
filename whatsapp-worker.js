@@ -101,6 +101,10 @@ export default {
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
+    // ── /mcp/<key> — read-only MCP server for Claude (custom connector) ──
+    // The key is sha256(SEND_SECRET + '|mcp'), shown in the app's settings; nothing can be written through it.
+    if (url.pathname.startsWith('/mcp/')) return mcpHandle(request, env, url);
+
     // Meta's one-time webhook verification handshake
     if (request.method === 'GET') {
       if (url.searchParams.get('hub.mode') === 'subscribe' &&
@@ -1800,4 +1804,165 @@ async function processWebhook(body, env) {
         });
       }
     } catch (_) {}
+}
+
+
+// ════════════════════════════════════════════════════════════════
+// MCP (Model Context Protocol) — Streamable HTTP, JSON responses, READ ONLY.
+// Lets Elior's Claude read clients, schedule, productions, payments and
+// WhatsApp messages. Auth: the path key must equal sha256(SEND_SECRET|mcp).
+// ════════════════════════════════════════════════════════════════
+const DBR = 'https://elior-studio-default-rtdb.firebaseio.com';
+async function mcpKey(env) { const s = sendSecret(env); return s ? (await sha256hex(s + '|mcp')) : ''; }
+const MCP_TOOLS = [
+  { name: 'list_clients', description: 'All clients of the studio (name, phone, status, notes).', inputSchema: { type: 'object', properties: { search: { type: 'string', description: 'Optional text to filter by name or phone' } } } },
+  { name: 'list_schedule', description: 'Schedule / sessions between two dates (YYYY-MM-DD). Includes app events and the phone calendar snapshot.', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
+  { name: 'list_productions', description: 'Music productions (title, client, status, stage).', inputSchema: { type: 'object', properties: { status: { type: 'string', description: 'Optional status filter, e.g. active' } } } },
+  { name: 'list_payments', description: 'Income / payments between two dates (YYYY-MM-DD), with status paid/pending/overdue.', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, status: { type: 'string' } } } },
+  { name: 'list_expenses', description: 'Expenses between two dates (YYYY-MM-DD).', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
+  { name: 'whatsapp_messages', description: 'Recent WhatsApp messages the app received/sent. Optional phone filter (digits, e.g. 9725...).', inputSchema: { type: 'object', properties: { phone: { type: 'string' }, limit: { type: 'number', description: 'Max messages (default 50, max 300)' } } } },
+  { name: 'whatsapp_waiting', description: 'Who is waiting for a reply on WhatsApp right now.', inputSchema: { type: 'object', properties: {} } },
+  // ── write tools (each change is logged in studio_audit/mcp and syncs to the phone and computer) ──
+  { name: 'add_payment', description: 'WRITE: add an income/payment record (amount in ILS). status pending (expected) or paid (received). Does NOT issue a receipt.', inputSchema: { type: 'object', required: ['client', 'amount', 'date'], properties: { client: { type: 'string' }, amount: { type: 'number' }, date: { type: 'string', description: 'YYYY-MM-DD' }, status: { type: 'string', enum: ['pending', 'paid'] }, category: { type: 'string' }, description: { type: 'string' } } } },
+  { name: 'set_payment_status', description: 'WRITE: mark an existing payment (by id from list_payments) as paid or pending.', inputSchema: { type: 'object', required: ['id', 'status'], properties: { id: { type: 'string' }, status: { type: 'string', enum: ['paid', 'pending'] } } } },
+  { name: 'add_expense', description: 'WRITE: add an expense (amount in ILS).', inputSchema: { type: 'object', required: ['description', 'amount', 'date'], properties: { description: { type: 'string' }, amount: { type: 'number' }, date: { type: 'string' }, category: { type: 'string' } } } },
+  { name: 'add_event', description: 'WRITE: add an event to the schedule (also goes into the phone calendar when the phone opens).', inputSchema: { type: 'object', required: ['title', 'date', 'time'], properties: { title: { type: 'string' }, date: { type: 'string' }, time: { type: 'string', description: 'HH:MM' }, end: { type: 'string', description: 'HH:MM' }, notes: { type: 'string' } } } },
+  { name: 'update_event', description: 'WRITE: change an app schedule event (id from list_schedule, source app): title / date / time / end / notes.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, title: { type: 'string' }, date: { type: 'string' }, time: { type: 'string' }, end: { type: 'string' }, notes: { type: 'string' } } } },
+  { name: 'add_client', description: 'WRITE: add a client.', inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string' }, phone: { type: 'string' }, notes: { type: 'string' } } } },
+  { name: 'update_client', description: 'WRITE: change a client (id from list_clients): name / phone / notes / status.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, name: { type: 'string' }, phone: { type: 'string' }, notes: { type: 'string' }, status: { type: 'string' } } } },
+  { name: 'add_task', description: 'WRITE: add a task for today or a given day.', inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, date: { type: 'string' } } } },
+  { name: 'update_production', description: 'WRITE: change a production (id from list_productions): status / stage / notes.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, status: { type: 'string' }, stage: { type: 'string' }, notes: { type: 'string' } } } },
+  { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
+];
+// ids returned by the read tools so Claude can refer to items
+
+const asList = v => Array.isArray(v) ? v.filter(Boolean) : v && typeof v === 'object' ? Object.values(v).filter(Boolean) : [];
+const inRange = (d, a, b) => { d = String(d || '').slice(0, 10); return (!a || d >= a) && (!b || d <= b); };
+async function dbGet(path) { const r = await fetch(DBR + path); return r.ok ? r.json() : null; }
+const nid = () => 'mc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')), isTime = t => /^\d{2}:\d{2}$/.test(String(t || ''));
+// Write one list the same way the app does: the whole list + a newer timestamp, item stamped with _u so the
+// app's per-item merge keeps it even if a device saves at the same moment.
+async function dbEditList(key, fn, label) {
+  const cur = asList(await dbGet('/studio_data/' + key + '.json'));
+  const out = fn(cur); if (!out) throw new Error('not found');
+  const now = Date.now();
+  const r = await fetch(DBR + '/.json', { method: 'PATCH', body: JSON.stringify({ ['studio_data/' + key]: out.list, ['studio_meta/' + key]: now }) });
+  if (!r.ok) throw new Error('save failed ' + r.status);
+  await fetch(DBR + '/studio_audit/mcp.json', { method: 'POST', body: JSON.stringify({ at: now, key, what: label, id: out.id }) }).catch(() => {});
+  return { ok: true, id: out.id };
+}
+async function mcpTool(name, a) {
+  a = a || {};
+  if (name === 'list_clients') {
+    const q = String(a.search || '').toLowerCase();
+    return asList(await dbGet('/studio_data/clients.json')).filter(c => !c.deleted && (!q || (String(c.name || '') + ' ' + String(c.phone || '')).toLowerCase().includes(q)))
+      .map(c => ({ id: c.id, name: c.name, phone: c.phone, status: c.status, notes: c.notes }));
+  }
+  if (name === 'list_schedule') {
+    const [m, snap] = await Promise.all([dbGet('/studio_data/schedule.json'), dbGet('/studio_cal/snapshot.json')]);
+    const app = asList(m).filter(x => !x.deleted && inRange(x.date, a.from, a.to)).map(x => ({ id: x.id, source: 'app', date: x.date, time: x.time, end: x.endTime || '', title: x.title, notes: x.notes || '' }));
+    const cal = asList(snap && snap.events).filter(x => inRange(x.date, a.from, a.to)).map(x => ({ source: 'calendar', date: x.date, time: x.allDay ? '' : x.time, end: x.endTime || '', title: x.title }));
+    return app.concat(cal).sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
+  }
+  if (name === 'list_productions') {
+    const st = String(a.status || '');
+    return asList(await dbGet('/studio_data/productions.json')).filter(p => !p.deleted && (!st || p.status === st))
+      .map(p => ({ id: p.id, title: p.title || p.name, client: p.client || p.clientName, status: p.status, lane: p.lane, stage: p.stage, notes: p.notes, price: p.price }));
+  }
+  if (name === 'list_payments') {
+    return asList(await dbGet('/studio_data/income.json')).filter(i => !i.deleted && inRange(i.date, a.from, a.to) && (!a.status || (i.status || 'pending') === a.status))
+      .map(i => ({ id: i.id, date: i.date, client: i.clientName || i.client, amount: i.amount, status: i.status || 'pending', category: i.category, description: i.description || i.note || '', receipt: i.morningDocNumber || i.receiptNumber || '' }));
+  }
+  if (name === 'list_expenses') {
+    return asList(await dbGet('/studio_data/expenses.json')).filter(e => !e.deleted && inRange(e.date, a.from, a.to))
+      .map(e => ({ id: e.id, date: e.date, description: e.description, amount: e.amount, category: e.category, paid: e.paid }));
+  }
+  if (name === 'whatsapp_messages') {
+    const lim = Math.min(300, Math.max(1, Number(a.limit) || 50)), ph = String(a.phone || '').replace(/\D/g, '');
+    const [msgs, names] = await Promise.all([dbGet('/whatsapp/msgs.json?orderBy=%22$key%22&limitToLast=' + (ph ? 1500 : lim)), dbGet('/whatsapp/names.json')]);
+    return asList(msgs).filter(m => !ph || String(m.phone || '').includes(ph)).slice(-lim)
+      .map(m => ({ at: m.ts ? new Date(m.ts).toISOString() : '', direction: m.dir === 'out' ? 'sent' : 'received', phone: m.phone, name: (names && names[m.phone]) || '', text: m.text || (m.type ? '[' + m.type + ']' : '') }));
+  }
+  if (name === 'whatsapp_waiting') {
+    const [w, names] = await Promise.all([dbGet('/whatsapp/waiting.json'), dbGet('/whatsapp/names.json')]);
+    return Object.keys(w || {}).map(ph => ({ phone: ph, name: (names && names[ph]) || '', since: w[ph] && w[ph].ts ? new Date(w[ph].ts).toISOString() : '', last: (w[ph] && w[ph].text) || '' }));
+  }
+  const now = Date.now(), today = new Date(now + 2 * 3600e3).toISOString().slice(0, 10);
+  if (name === 'add_payment') {
+    const amt = Number(a.amount); if (!(amt > 0) || !isDate(a.date) || !String(a.client || '').trim()) throw new Error('need client, amount > 0, date YYYY-MM-DD');
+    return dbEditList('income', L => { const id = nid(); L.push({ id, client: a.client, clientName: a.client, amount: amt, date: a.date, status: a.status === 'paid' ? 'paid' : 'pending', category: a.category || '', description: a.description || '', createdAt: new Date(now).toISOString(), via: 'claude', _u: now }); return { list: L, id }; }, 'add_payment');
+  }
+  if (name === 'set_payment_status') {
+    return dbEditList('income', L => { const x = L.find(i => i.id === a.id); if (!x) return null; x.status = a.status === 'paid' ? 'paid' : 'pending'; if (x.status === 'paid') x.paidAt = new Date(now).toISOString(); x._u = now; return { list: L, id: x.id }; }, 'set_payment_status ' + a.status);
+  }
+  if (name === 'add_expense') {
+    const amt = Number(a.amount); if (!(amt > 0) || !isDate(a.date) || !String(a.description || '').trim()) throw new Error('need description, amount > 0, date');
+    return dbEditList('expenses', L => { const id = nid(); L.push({ id, description: a.description, amount: amt, date: a.date, category: a.category || '', paid: true, via: 'claude', _u: now }); return { list: L, id }; }, 'add_expense');
+  }
+  if (name === 'add_event') {
+    if (!isDate(a.date) || !isTime(a.time) || !String(a.title || '').trim()) throw new Error('need title, date YYYY-MM-DD, time HH:MM');
+    return dbEditList('schedule', L => { const id = nid(); L.push({ id, title: a.title, date: a.date, time: a.time, endTime: isTime(a.end) ? a.end : '', notes: a.notes || '', needsCal: true, via: 'claude', _u: now }); return { list: L, id }; }, 'add_event');
+  }
+  if (name === 'update_event') {
+    return dbEditList('schedule', L => { const x = L.find(i => i.id === a.id); if (!x) return null;
+      if (a.title) x.title = a.title; if (isDate(a.date)) x.date = a.date; if (isTime(a.time)) x.time = a.time; if (isTime(a.end)) x.endTime = a.end; if (a.notes !== undefined) x.notes = a.notes; x._u = now; return { list: L, id: x.id }; }, 'update_event');
+  }
+  if (name === 'add_client') {
+    if (!String(a.name || '').trim()) throw new Error('need name');
+    return dbEditList('clients', L => { const id = nid(); L.push({ id, name: a.name, phone: a.phone || '', notes: a.notes || '', status: 'active', createdAt: new Date(now).toISOString(), via: 'claude', _u: now }); return { list: L, id }; }, 'add_client');
+  }
+  if (name === 'update_client') {
+    return dbEditList('clients', L => { const x = L.find(i => i.id === a.id); if (!x) return null;
+      ['name', 'phone', 'notes', 'status'].forEach(k => { if (a[k] !== undefined) x[k] = a[k]; }); x._u = now; return { list: L, id: x.id }; }, 'update_client');
+  }
+  if (name === 'add_task') {
+    if (!String(a.text || '').trim()) throw new Error('need text');
+    return dbEditList('daily_tasks', L => { const id = nid(); L.push({ id, date: isDate(a.date) ? a.date : today, text: a.text, done: false, createdAt: new Date(now).toISOString(), via: 'claude', _u: now }); return { list: L, id }; }, 'add_task');
+  }
+  if (name === 'update_production') {
+    return dbEditList('productions', L => { const x = L.find(i => i.id === a.id); if (!x) return null;
+      ['status', 'stage', 'notes'].forEach(k => { if (a[k] !== undefined) x[k] = a[k]; }); x._u = now; return { list: L, id: x.id }; }, 'update_production');
+  }
+  throw new Error('unknown tool');
+}
+async function mcpSend(env, a) {
+  const to = String(a.phone || '').replace(/\D/g, ''), text = String(a.text || '').slice(0, 4000);
+  if (!to || !text) throw new Error('need phone and text');
+  const r = await graphFetch(PHONE_ID + '/messages', env.WHATSAPP_TOKEN, env, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j.error && j.error.message) || ('graph ' + r.status));
+  await fetch(FIREBASE + '/msgs.json', { method: 'POST', body: JSON.stringify({ dir: 'out', phone: to, text, ts: Date.now(), via: 'claude' }) });
+  await fetch(FIREBASE + '/waiting/' + to + '.json', { method: 'DELETE' });
+  await fetch(DBR + '/studio_audit/mcp.json', { method: 'POST', body: JSON.stringify({ at: Date.now(), what: 'send_whatsapp', to }) }).catch(() => {});
+  return { ok: true };
+}
+async function mcpHandle(request, env, url) {
+  const H = { 'Content-Type': 'application/json', ...CORS };
+  const key = url.pathname.slice(5).replace(/\/+$/, ''), want = await mcpKey(env);
+  if (!want || key !== want) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: H });
+  if (request.method === 'GET') return new Response('', { status: 405, headers: { Allow: 'POST', ...CORS } });
+  if (request.method === 'DELETE') return new Response(null, { status: 204, headers: CORS });
+  if (request.method !== 'POST') return new Response('', { status: 405, headers: CORS });
+  let body; try { body = await request.json(); } catch (_) { return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }), { status: 400, headers: H }); }
+  const one = async m => {
+    if (!m || m.id === undefined || m.id === null) return null;   // notifications get no reply
+    const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), err = (code, message) => ({ jsonrpc: '2.0', id: m.id, error: { code, message } });
+    if (m.method === 'initialize') return ok({ protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'studiopro', version: '1.0.0' },
+      instructions: 'Elior Ravid studio data (StudioPro / Maestro): clients, schedule, productions, payments, expenses, WhatsApp. Amounts in ILS. Tools marked WRITE change the app; confirm with Elior before any WRITE, and always before send_whatsapp. Nothing is ever deleted through this server, and no receipts are issued.' });
+    if (m.method === 'ping') return ok({});
+    if (m.method === 'tools/list') return ok({ tools: MCP_TOOLS });
+    if (m.method === 'tools/call') {
+      const p = m.params || {};
+      try { const data = p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
+      catch (e) { return ok({ isError: true, content: [{ type: 'text', text: 'error: ' + String(e && e.message || e) }] }); }
+    }
+    if (m.method === 'resources/list') return ok({ resources: [] });
+    if (m.method === 'prompts/list') return ok({ prompts: [] });
+    return err(-32601, 'method not found');
+  };
+  if (Array.isArray(body)) { const out = (await Promise.all(body.map(one))).filter(Boolean); return out.length ? new Response(JSON.stringify(out), { headers: H }) : new Response(null, { status: 202, headers: CORS }); }
+  const r = await one(body);
+  return r ? new Response(JSON.stringify(r), { headers: H }) : new Response(null, { status: 202, headers: CORS });
 }

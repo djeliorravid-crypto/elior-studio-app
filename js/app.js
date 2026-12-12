@@ -14273,6 +14273,14 @@ async function vaultSync() {
 document.addEventListener('DOMContentLoaded', () => setTimeout(vaultSync, 300));
 document.addEventListener('visibilitychange', () => { if (document.hidden) vaultSync(); });
 setInterval(vaultSync, 60000);
+// v700: the MCP address for Claude — key = sha256(send code + '|mcp'), computed here, never stored in the cloud
+window.mcpCopyUrl = async function() {
+  const sec = _waSecret(); if (!sec) { toast('צריך קודם את קוד השליחה של וואטסאפ (או להעביר חיבורים מהטלפון)'); return; }
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sec + '|mcp'));
+  const url = 'https://ravid-whatsapp.djeliorravid.workers.dev/mcp/' + Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  try { await navigator.clipboard.writeText(url); spDone('הכתובת הועתקה', '', 'להדביק ב-Claude: Settings ← Connectors ← Add custom connector'); }
+  catch (_) { spentSheet('כתובת החיבור ל-Claude', url, [{ label: 'סגור', run: () => {} }]); }
+};
 function _waSecret() {
   let sec = '';
   try { sec = localStorage.getItem('wa_send_secret') || ''; } catch (_) {}
