@@ -169,7 +169,7 @@ jobs:
           s9, nd = get('/studio_diag/net.json')
           if isinstance(nd, dict):
               for k, w in nd.items():
-                  if isinstance(w, dict): note(f'NET dev={k} {w.get("p")} v{w.get("v")} ' + datetime.datetime.utcfromtimestamp((w.get('at') or 0)/1000).strftime('%m%d %H:%M') + ' ' + ' | '.join(f'{a}={str(b)[:120]}' for a, b in w.items() if a not in ('p','v','at')))
+                  if isinstance(w, dict): note(f'NET dev={k} {w.get("p")} v{w.get("v")} ' + datetime.datetime.utcfromtimestamp((w.get('at') or 0)/1000).strftime('%m%d %H:%M') + ' ' + ' | '.join(f'{a}={str(b)[:400]}' for a, b in w.items() if a not in ('p','v','at')))
           s7, tr = get('/studio_diag/receipt.json')
           if isinstance(tr, list):
               for e in tr[-12:]:
