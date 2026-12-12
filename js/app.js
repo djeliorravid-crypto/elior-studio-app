@@ -550,7 +550,11 @@ const load = key => {
 // code (PBKDF2 → AES-GCM); only the encrypted blob passes through the cloud,
 // it expires after 10 minutes and is deleted the moment it's used.
 const _LINK_KEYS = ['wa_send_secret', 'morning_api_id', 'morning_api_secret', 'morning_plugin_id', 'ai_api_key', 'gemini_model',
-  'gcal_ics_url', 'gcal_client_id', 'gcal_w_client_id', 'gcal_w_client_secret', 'gcal_w_tokens', 'gcal_user_email', 'notif_sound'];
+  'gcal_ics_url', 'gcal_client_id', 'gcal_w_client_id', 'gcal_w_client_secret', 'gcal_w_tokens', 'gcal_user_email', 'notif_sound',
+  // v697: the phone's own preferences too, so the computer looks and behaves the same
+  'ui_skin', 'theme', 'sp_motto', 'sp_hide_bal', 'sm_use', 'owner_phone', 'accountant_email', 'tx_learned_cats', 'fc_cat_renames',
+  'wa_labels', 'wa_pins', 'wa_renames', 'wa_templates', 'wa_snooze', 'wa_dismissed', 'wa_show_all', 'wa_cli_marks',
+  'dropbox_auth', 'dropbox_path', 'ic_tokens', 'ic_email', 'wd_share_key'];
 const _LINK_REST = 'https://elior-studio-default-rtdb.firebaseio.com/studio_link';
 const _b64 = u => btoa(String.fromCharCode.apply(null, new Uint8Array(u)));
 const _ub64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -11861,6 +11865,7 @@ function _dkHomeSync() {
     if (!h.classList.contains('dk-home')) { h.classList.add('dk-home'); try { deskSidebarInit(); } catch (_) {} }
     if (sb.style.display !== 'flex') sb.style.display = 'flex';
   } else h.classList.remove('dk-home');
+  try { _dkMark(); } catch (_) {}
 }
 if (document.documentElement.classList.contains('desk')) {
   window.addEventListener('resize', _dkScale);
@@ -11892,7 +11897,35 @@ function deskSidebarInit() {
       .map(a => '<button type="button" onclick="deskNewGo(\'' + a[0] + '\')"><i style="background:' + a[2] + ';color:' + a[3] + '">' + a[4] + '</i>' + a[1] + '</button>').join('')
     + '</div></div>';
   sb.insertBefore(top, sb.firstChild);
+  // v697: the same menu as the phone — בית · הפקות · כסף · לו״ז, then "עוד"
+  try {
+    const nav0 = document.getElementById('sidebar-nav'), ic = pg => { const a = nav0 && nav0.querySelector('a[data-page="' + pg + '"] .nav-icon'); return a ? a.innerHTML : ''; };
+    const main = [['home', 'בית', FZ.home], ['productions', 'הפקות', FZ.note], ['income', 'כסף', FZ.money], ['schedule', 'לו״ז', FZ.cal]];
+    const more = [['wedding', 'החתונה', WD_RINGS], ['whatsapp', 'וואטסאפ', ic('whatsapp')], ['installments', 'תשלומים', ic('installments')], ['proposals', 'הצעות מחיר', ic('proposals')],
+      ['contracts', 'סיכומי הפקה', ic('contracts')], ['workshops', 'סדנאות', ic('workshops')], ['students', 'תלמידים', ic('students')], ['dashboard', 'סטטיסטיקה', ic('dashboard')], ['invoices', 'איסוף חשבוניות', ic('expenses')]];
+    const btn = x => '<button type="button" class="dk-i" data-k="' + x[0] + '" onclick="dkGo(\'' + x[0] + '\')"><span class="dk-ic">' + x[2] + '</span>' + x[1] + '</button>';
+    const dn = document.createElement('div'); dn.className = 'dk-nav';
+    dn.innerHTML = main.map(btn).join('') + '<div class="dk-sep">עוד</div>' + more.map(btn).join('');
+    top.after(dn);
+    const nb = top.querySelector('.dk-new'); if (nb) nb.setAttribute('onclick', 'event.stopPropagation();spLobbyAdd()');
+  } catch (e) { console.warn('dk-nav', e); }
   sb.querySelectorAll('.sidebar-footer-btn').forEach(b => { const t = (b.querySelector('span') || {}).textContent; if (t) b.title = t; });
+}
+window.dkGo = function(k) {
+  if (k === 'home') { switchMode(); return; }
+  if (k === 'wedding') { wedOpen(); return; }
+  if (k === 'invoices') { invoiceCollectOpen(); return; }
+  document.documentElement.classList.remove('dk-home');
+  try { const ms = document.getElementById('mode-screen'); if (ms && !ms.classList.contains('hidden')) chooseMode('business'); else showMode('business'); } catch (_) {}
+  const a = document.querySelector('#sidebar-nav a[data-page="' + k + '"]');
+  if (a) a.click(); else showPage(k);
+  _dkMark();
+};
+function _dkMark() {
+  const home = document.documentElement.classList.contains('dk-home');
+  const pg = ((document.querySelector('.page.active') || {}).id || '').replace('page-', '');
+  const cur = home ? 'home' : (pg === 'expenses' ? 'income' : pg);
+  document.querySelectorAll('.dk-nav .dk-i').forEach(b => b.classList.toggle('on', b.dataset.k === cur));
 }
 window.deskNewToggle = function(e) { if (e) e.stopPropagation(); const m = document.getElementById('dk-menu'); if (m) m.classList.toggle('open'); };
 window.deskNewGo = function(t) { const m = document.getElementById('dk-menu'); if (m) m.classList.remove('open'); quickAction(t); };

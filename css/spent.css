@@ -2376,3 +2376,14 @@ html[data-skin="spent"]:not(.desk) .page.active { padding-bottom: 150px !importa
 /* v693: scaling is done in JS (_dkScale) so it also fits the Mac TestFlight app */
 html.desk.dk-home #mode-screen { left: 0; right: var(--sidebar-w, 268px); }
 html.desk.dk-home #business-sidebar { z-index: 9999; position: fixed; top: 0; bottom: 0; right: 0; }
+
+/* v697 computer side menu = the phone's menu */
+html.desk #sidebar-nav { display: none !important; }
+html.desk .dk-nav { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; overflow-y: auto; }
+html.desk .dk-nav .dk-i { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border: 0; border-radius: 14px; background: none; font-family: inherit; font-size: 15px; font-weight: 700; color: #3c4064; cursor: pointer; text-align: right; }
+html.desk .dk-nav .dk-i:hover { background: #eef0f8; color: #161c45; }
+html.desk .dk-nav .dk-i.on { background: #e1e5f4; color: #161c45; }
+html.desk .dk-nav .dk-ic { width: 36px; height: 36px; border-radius: 12px; background: #fff; border: 1px solid #e6e8f0; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: #161c45; }
+html.desk .dk-nav .dk-i.on .dk-ic { background: #161c45; color: #fff; border-color: #161c45; }
+html.desk .dk-nav .dk-ic svg { width: 18px; height: 18px; }
+html.desk .dk-nav .dk-sep { font-size: 12px; font-weight: 700; color: #9aa0bb; padding: 14px 10px 4px; }
