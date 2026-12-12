@@ -11801,6 +11801,38 @@ window.spLobbyToggleHide = function() {
 
 // ── Computer view sidebar (5.10, html.desk only): brand + "+ חדש" menu,
 // footer buttons become a compact icon row. Phone never runs this. ──
+// v693 computer view: the home screen keeps the side menu, and the whole app scales to the
+// screen (Studio Display; the Mac TestFlight app also renders at 77%, this makes up for it).
+// Only html.desk — the phone never runs any of this.
+function _dkScale() {
+  if (!document.documentElement.classList.contains('desk')) return;
+  const z = Math.max(1, Math.min(2.2, window.innerWidth / 1700));
+  document.body.style.zoom = String(Math.round(z * 100) / 100);
+}
+function _dkHomeSync() {
+  const h = document.documentElement; if (!h.classList.contains('desk')) return;
+  const ms = document.getElementById('mode-screen'), sb = document.getElementById('business-sidebar');
+  if (!ms || !sb) return;
+  const home = !ms.classList.contains('hidden') && getComputedStyle(ms).display !== 'none';
+  if (home) {
+    if (!h.classList.contains('dk-home')) { h.classList.add('dk-home'); try { deskSidebarInit(); } catch (_) {} }
+    if (sb.style.display !== 'flex') sb.style.display = 'flex';
+  } else h.classList.remove('dk-home');
+}
+if (document.documentElement.classList.contains('desk')) {
+  window.addEventListener('resize', _dkScale);
+  document.addEventListener('DOMContentLoaded', _dkScale); setTimeout(_dkScale, 50);
+  setInterval(_dkHomeSync, 700);
+  // a side-menu tap while on the home screen: leave home into the business view first
+  document.addEventListener('click', e => {
+    if (!document.documentElement.classList.contains('dk-home')) return;
+    const sb = document.getElementById('business-sidebar');
+    if (!sb || !sb.contains(e.target) || e.target.closest('.dk-brand')) return;
+    if (!e.target.closest('#sidebar-nav a, .dk-menu button, .dk-menu a')) return;
+    document.documentElement.classList.remove('dk-home');
+    try { chooseMode('business'); } catch (_) {}
+  }, true);
+}
 function deskSidebarInit() {
   if (!document.documentElement.classList.contains('desk')) return;
   const sb = document.getElementById('business-sidebar'); if (!sb || sb.querySelector('.dk-brand')) return;
@@ -14777,6 +14809,7 @@ function switchMode() {
   try { refreshLobbyGreeting(); } catch(e) {}
   try { _waLobbyBadge(); } catch(e) {}
   try { yearGoalsLobby(); } catch(e) {}
+  try { _dkHomeSync(); } catch(e) {}
 }
 
 function showMode(mode) {

@@ -2373,5 +2373,6 @@ html[data-skin="spent"]:not(.desk) .page.active { padding-bottom: 150px !importa
 #ic-ov .ic-who a { text-decoration: underline; }
 
 /* v691 big screens (Studio Display etc.) — computer view only, phone never matches html.desk */
-@media (min-width: 1800px) { html.desk body { zoom: 1.2; } }
-@media (min-width: 2300px) { html.desk body { zoom: 1.35; } }
+/* v693: scaling is done in JS (_dkScale) so it also fits the Mac TestFlight app */
+html.desk.dk-home #mode-screen { left: 0; right: var(--sidebar-w, 268px); }
+html.desk.dk-home #business-sidebar { z-index: 9999; position: fixed; top: 0; bottom: 0; right: 0; }
