@@ -1,0 +1,28 @@
+# One-time: transcribe stored WhatsApp voice notes. Prints counts only (public repo).
+name: Voice backfill
+on: workflow_dispatch
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - env:
+          SEND_SECRET: ${{ secrets.SEND_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import os, hashlib, json, urllib.request, time
+          W = 'https://ravid-whatsapp.djeliorravid.workers.dev/mcp/' + hashlib.sha256((os.environ['SEND_SECRET'].strip() + '|mcp').encode()).hexdigest()
+          tot = {'done': 0, 'failed': 0}
+          for i in range(150):
+              r = urllib.request.Request(W, data=json.dumps({'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': 'backfill_voice', 'arguments': {'limit': 6}}}).encode(), headers={'Content-Type': 'application/json', 'User-Agent': 'voice-backfill/1.0'}, method='POST')
+              try:
+                  with urllib.request.urlopen(r, timeout=120) as x: j = json.loads(x.read())
+                  res = json.loads(j['result']['content'][0]['text'])
+              except Exception as e:
+                  print('round', i, 'error', type(e).__name__); time.sleep(5); continue
+              tot['done'] += res.get('done', 0); tot['failed'] += res.get('failed', 0)
+              print('round', i, 'done', res.get('done'), 'failed', res.get('failed'), 'remaining', res.get('remaining'), 'no_audio_saved', res.get('without_audio_saved'))
+              if not res.get('remaining'): break
+              time.sleep(2)
+          print('TOTAL transcribed', tot['done'], 'failed', tot['failed'])
+          PY

@@ -1851,6 +1851,7 @@ const MCP_TOOLS = [
   { name: 'set_task_done', description: 'WRITE: mark a task (id from list_tasks) done or not done.', inputSchema: { type: 'object', required: ['id', 'done'], properties: { id: { type: 'string' }, done: { type: 'boolean' } } } },
   { name: 'delete_item', description: 'WRITE / DESTRUCTIVE: delete one record by id. kind = payment | expense | event | client | task | production. Requires confirm: true. Ask Elior first. A copy of the deleted record is kept in the audit log.', inputSchema: { type: 'object', required: ['kind', 'id', 'confirm'], properties: { kind: { type: 'string', enum: ['payment', 'expense', 'event', 'client', 'task', 'production'] }, id: { type: 'string' }, confirm: { type: 'boolean' } } } },
   { name: 'transcribe_voice', description: 'Transcribe one WhatsApp voice note (key from whatsapp_messages) and save the transcript in the app. Works while WhatsApp still keeps the audio (about 30 days).', inputSchema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } } },
+  { name: 'backfill_voice', description: 'Transcribe older voice notes that have no transcript yet, a few per call (call again until remaining is 0). Returns counts.', inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'how many in this call (default 6, max 8)' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
 // ids returned by the read tools so Claude can refer to items
@@ -1993,6 +1994,22 @@ async function mcpTool(name, a) {
   }
   throw new Error('unknown tool');
 }
+// one-time history pass: voice notes stored with a mediaId but no transcript; each note is tried once
+async function mcpBackfill(env, a) {
+  const lim = Math.min(8, Math.max(1, Number(a.limit) || 6));
+  const msgs = await dbGet('/whatsapp/msgs.json?orderBy=%22$key%22&limitToLast=4000') || {};
+  const todo = Object.keys(msgs).filter(k => { const m = msgs[k]; return m && m.mediaId && !m.trTried && (m.type === 'audio' || /^🎤 הודעה קולית/.test(m.text || '')) && !/^🎤 תמלול/.test(m.text || ''); });
+  const noMedia = Object.keys(msgs).filter(k => { const m = msgs[k]; return m && !m.mediaId && (m.type === 'audio' || /^🎤 הודעה קולית|^\[audio\]/.test(m.text || '')); }).length;
+  let done = 0, failed = 0;
+  for (const k of todo.slice(-lim).reverse()) {   // newest first: those are the ones WhatsApp still keeps
+    const tr = await transcribe(msgs[k].mediaId, env).catch(() => '');
+    await fetch(FIREBASE + '/msgs/' + k + '.json', { method: 'PATCH', body: JSON.stringify(tr ? { text: '🎤 תמלול: ' + tr, trTried: Date.now() } : { trTried: Date.now() }) });
+    tr ? done++ : failed++;
+  }
+  const left = todo.length - done - failed;
+  const oldest = done ? null : null;
+  return { done, failed, remaining: Math.max(0, left), without_audio_saved: noMedia };
+}
 async function mcpTranscribe(env, a) {
   const k = String(a.key || '').replace(/[^\w-]/g, ''); if (!k) throw new Error('need key');
   const rec = await dbGet('/whatsapp/msgs/' + k + '.json'); if (!rec) throw new Error('message not found');
@@ -2031,7 +2048,7 @@ async function mcpHandle(request, env, url) {
     if (m.method === 'tools/list') return ok({ tools: MCP_TOOLS });
     if (m.method === 'tools/call') {
       const p = m.params || {};
-      try { const data = p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : p.name === 'transcribe_voice' ? await mcpTranscribe(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
+      try { const data = p.name === 'backfill_voice' ? await mcpBackfill(env, p.arguments || {}) : p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : p.name === 'transcribe_voice' ? await mcpTranscribe(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
       catch (e) { return ok({ isError: true, content: [{ type: 'text', text: 'error: ' + String(e && e.message || e) }] }); }
     }
     if (m.method === 'resources/list') return ok({ resources: [] });
