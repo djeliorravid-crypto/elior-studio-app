@@ -1852,6 +1852,7 @@ const MCP_TOOLS = [
   { name: 'delete_item', description: 'WRITE / DESTRUCTIVE: delete one record by id. kind = payment | expense | event | client | task | production. Requires confirm: true. Ask Elior first. A copy of the deleted record is kept in the audit log.', inputSchema: { type: 'object', required: ['kind', 'id', 'confirm'], properties: { kind: { type: 'string', enum: ['payment', 'expense', 'event', 'client', 'task', 'production'] }, id: { type: 'string' }, confirm: { type: 'boolean' } } } },
   { name: 'transcribe_voice', description: 'Transcribe one WhatsApp voice note (key from whatsapp_messages) and save the transcript in the app. Works while WhatsApp still keeps the audio (about 30 days).', inputSchema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } } },
   { name: 'backfill_voice', description: 'Transcribe older voice notes that have no transcript yet, a few per call (call again until remaining is 0). Returns counts.', inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'how many in this call (default 6, max 8)' } } } },
+  { name: 'list_steps', description: "Elior's daily step count (from Apple Health via an iPhone Shortcut) between two dates (YYYY-MM-DD).", inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
 // ids returned by the read tools so Claude can refer to items
@@ -1947,6 +1948,10 @@ async function mcpTool(name, a) {
       if (a.title !== undefined) { x.title = a.title; x.name = a.title; } if (a.client !== undefined) { x.client = a.client; x.clientName = a.client; }
       x._u = now; return { list: L, id: x.id }; }, 'update_production');
   }
+  if (name === 'list_steps') {
+    const all = await dbGet('/studio_health/steps.json') || {};
+    return Object.keys(all).filter(d => inRange(d, a.from, a.to)).sort().map(d => ({ date: d, steps: all[d].steps }));
+  }
   if (name === 'list_tasks') {
     return asList(await dbGet('/studio_data/daily_tasks.json')).filter(t => !t.deleted && inRange(t.date, a.from, a.to) && (!a.open_only || !t.done))
       .map(t => ({ id: t.id, date: t.date, text: t.text, done: !!t.done }));
@@ -2033,8 +2038,18 @@ async function mcpSend(env, a) {
 }
 async function mcpHandle(request, env, url) {
   const H = { 'Content-Type': 'application/json', ...CORS };
-  const key = url.pathname.slice(5).replace(/\/+$/, ''), want = await mcpKey(env);
+  let key = url.pathname.slice(5).replace(/\/+$/, ''); const want = await mcpKey(env);
+  // v703: <mcp address>/steps — the iPhone Shortcut posts the day's step count here
+  const steps = key.endsWith('/steps'); if (steps) key = key.slice(0, -6);
   if (!want || key !== want) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: H });
+  if (steps) {
+    if (request.method !== 'POST') return new Response(JSON.stringify({ error: 'POST only' }), { status: 405, headers: H });
+    let b = {}; try { b = await request.json(); } catch (_) {}
+    const d = String(b.date || '').trim().slice(0, 10), n = Math.round(Number(String(b.steps || '').replace(/[^\d.]/g, '')));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !(n >= 0 && n < 200000)) return new Response(JSON.stringify({ error: 'need date YYYY-MM-DD and steps number' }), { status: 400, headers: H });
+    await fetch(DBR + '/studio_health/steps/' + d + '.json', { method: 'PUT', body: JSON.stringify({ steps: n, at: Date.now() }) });
+    return new Response(JSON.stringify({ ok: true, date: d, steps: n }), { headers: H });
+  }
   if (request.method === 'GET') return new Response('', { status: 405, headers: { Allow: 'POST', ...CORS } });
   if (request.method === 'DELETE') return new Response(null, { status: 204, headers: CORS });
   if (request.method !== 'POST') return new Response('', { status: 405, headers: CORS });
