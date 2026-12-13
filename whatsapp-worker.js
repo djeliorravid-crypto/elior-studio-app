@@ -31,7 +31,7 @@
 const VERIFY_TOKEN = 'ravid-studio-whatsapp-2026';
 const FIREBASE = 'https://elior-studio-default-rtdb.firebaseio.com/whatsapp';
 const DB_ROOT = 'https://elior-studio-default-rtdb.firebaseio.com';
-const PHONE_ID = '1246363738550836';
+const PHONE_ID = '1552942354566265';   // 050-8494247 business number (DualHook coexistence, 13.12.2026); was 1246363738550836
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
