@@ -165,12 +165,10 @@ export default {
         const sec = String(url.searchParams.get('sec') || '').trim();
         if (!env || !sendSecret(env) || sec !== sendSecret(env)) return new Response('forbidden', { status: 403 });
         const id = String(url.searchParams.get('id') || '').replace(/[^\w.-]/g, '');
-        if (!id || !env.WHATSAPP_TOKEN) return new Response('missing id/token', { status: 400 });
-        const meta = await graphFetch(id, env.WHATSAPP_TOKEN, env)
-          .then(r => r.json()).catch(() => null);
+        if (!id || !(env.WHATSAPP_TOKEN || env.DUALHOOK_KEY)) return new Response('missing id/token', { status: 400 });
+        const { meta, res: media } = await mediaFetch(id, env);
         if (!meta || !meta.url) return new Response('media expired or not found', { status: 404 });
-        const media = await fetch(meta.url, { headers: { 'Authorization': 'Bearer ' + env.WHATSAPP_TOKEN } });
-        if (!media.ok) return new Response('media fetch failed', { status: 502 });
+        if (!media) return new Response('media fetch failed', { status: 502 });
         return new Response(media.body, {
           headers: {
             'Content-Type': meta.mime_type || 'application/octet-stream',
@@ -1052,14 +1050,22 @@ async function apnsJwt(env) {
 
 // Transcribe an incoming WhatsApp voice note with Gemini (needs the
 // GEMINI_KEY secret; silently skipped without it).
+// v702: media download for DualHook numbers — the lookaside URL belongs to DualHook's Meta app, so our old
+// WHATSAPP_TOKEN can't fetch it. Try the DualHook key first, then the Meta token.
+async function mediaFetch(mediaId, env) {
+  const meta = await graphFetch(mediaId, env.WHATSAPP_TOKEN, env).then(r => r.json()).catch(() => null);
+  if (!meta || !meta.url) return { meta, res: null };
+  const keys = [env.DUALHOOK_KEY, env.WHATSAPP_TOKEN].map(k => String(k || '').trim()).filter(Boolean);
+  for (const k of keys) { try { const r = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + k } }); if (r.ok) return { meta, res: r }; } catch (_) {} }
+  try { const r = await fetch(meta.url); if (r.ok) return { meta, res: r }; } catch (_) {}
+  await diag(env, 'media-fetch-fail', { host: (() => { try { return new URL(meta.url).host; } catch (_) { return '?'; } })() });
+  return { meta, res: null };
+}
 async function transcribe(mediaId, env) {
-  if (!env || !env.WHATSAPP_TOKEN || (!env.AI && !env.GEMINI_KEY)) return '';
+  if (!env || !(env.WHATSAPP_TOKEN || env.DUALHOOK_KEY) || (!env.AI && !env.GEMINI_KEY)) return '';
   try {
-    const metaRes = await graphFetch(mediaId, env.WHATSAPP_TOKEN, env);
-    const meta = await metaRes.json().catch(() => ({}));
-    if (!meta || !meta.url) return '';
-    const audRes = await fetch(meta.url, { headers: { 'Authorization': 'Bearer ' + env.WHATSAPP_TOKEN } });
-    if (!audRes.ok) return '';
+    const { meta, res: audRes } = await mediaFetch(mediaId, env);
+    if (!meta || !audRes) return '';
     const buf = new Uint8Array(await audRes.arrayBuffer());
     if (!buf.length || buf.length > 6 * 1024 * 1024) return '';
     let bin = '';
@@ -1756,6 +1762,12 @@ async function processWebhook(body, env) {
               text: (m.text && m.text.body) || '',
               ts: (Number(m.timestamp || 0) * 1000) || Date.now()
             };
+            // v702: voice notes he sends from the WhatsApp Business app — transcribe them too
+            if (m.type === 'audio' && m.audio && m.audio.id) {
+              rec.mediaId = m.audio.id;
+              const tr = await transcribe(m.audio.id, env).catch(() => '');
+              rec.text = tr ? ('🎤 תמלול: ' + tr) : '🎤 הודעה קולית';
+            }
             await fetch(FIREBASE + '/msgs.json', { method: 'POST', body: JSON.stringify(rec) });
             if (rec.phone) { answered[rec.phone] = true; delete nowWaiting[rec.phone]; }
             stored++;
@@ -1838,6 +1850,7 @@ const MCP_TOOLS = [
   { name: 'add_production', description: 'WRITE: add a production.', inputSchema: { type: 'object', required: ['title'], properties: { title: { type: 'string' }, client: { type: 'string' }, status: { type: 'string' }, price: { type: 'number' }, notes: { type: 'string' } } } },
   { name: 'set_task_done', description: 'WRITE: mark a task (id from list_tasks) done or not done.', inputSchema: { type: 'object', required: ['id', 'done'], properties: { id: { type: 'string' }, done: { type: 'boolean' } } } },
   { name: 'delete_item', description: 'WRITE / DESTRUCTIVE: delete one record by id. kind = payment | expense | event | client | task | production. Requires confirm: true. Ask Elior first. A copy of the deleted record is kept in the audit log.', inputSchema: { type: 'object', required: ['kind', 'id', 'confirm'], properties: { kind: { type: 'string', enum: ['payment', 'expense', 'event', 'client', 'task', 'production'] }, id: { type: 'string' }, confirm: { type: 'boolean' } } } },
+  { name: 'transcribe_voice', description: 'Transcribe one WhatsApp voice note (key from whatsapp_messages) and save the transcript in the app. Works while WhatsApp still keeps the audio (about 30 days).', inputSchema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
 // ids returned by the read tools so Claude can refer to items
@@ -1887,8 +1900,9 @@ async function mcpTool(name, a) {
   if (name === 'whatsapp_messages') {
     const lim = Math.min(300, Math.max(1, Number(a.limit) || 50)), ph = String(a.phone || '').replace(/\D/g, '');
     const [msgs, names] = await Promise.all([dbGet('/whatsapp/msgs.json?orderBy=%22$key%22&limitToLast=' + (ph ? 1500 : lim)), dbGet('/whatsapp/names.json')]);
+    Object.keys(msgs || {}).forEach(k => { if (msgs[k]) msgs[k]._k = k; });
     return asList(msgs).filter(m => !ph || String(m.phone || '').includes(ph)).slice(-lim)
-      .map(m => ({ at: m.ts ? new Date(m.ts).toISOString() : '', direction: m.dir === 'out' ? 'sent' : 'received', phone: m.phone, name: (names && names[m.phone]) || '', text: m.text || (m.type ? '[' + m.type + ']' : '') }));
+      .map(m => ({ key: m._k, voice: m.type === 'audio' || /^🎤/.test(m.text || ''), at: m.ts ? new Date(m.ts).toISOString() : '', direction: m.dir === 'out' ? 'sent' : 'received', phone: m.phone, name: (names && names[m.phone]) || '', text: m.text || (m.type ? '[' + m.type + ']' : '') }));
   }
   if (name === 'whatsapp_waiting') {
     const [w, names] = await Promise.all([dbGet('/whatsapp/waiting.json'), dbGet('/whatsapp/names.json')]);
@@ -1979,6 +1993,15 @@ async function mcpTool(name, a) {
   }
   throw new Error('unknown tool');
 }
+async function mcpTranscribe(env, a) {
+  const k = String(a.key || '').replace(/[^\w-]/g, ''); if (!k) throw new Error('need key');
+  const rec = await dbGet('/whatsapp/msgs/' + k + '.json'); if (!rec) throw new Error('message not found');
+  if (!rec.mediaId) throw new Error('no audio saved for this message');
+  const tr = await transcribe(rec.mediaId, env);
+  if (!tr) throw new Error('could not transcribe (audio expired or unreadable)');
+  await fetch(FIREBASE + '/msgs/' + k + '.json', { method: 'PATCH', body: JSON.stringify({ text: '🎤 תמלול: ' + tr }) });
+  return { ok: true, transcript: tr };
+}
 async function mcpSend(env, a) {
   const to = String(a.phone || '').replace(/\D/g, ''), text = String(a.text || '').slice(0, 4000);
   if (!to || !text) throw new Error('need phone and text');
@@ -2008,7 +2031,7 @@ async function mcpHandle(request, env, url) {
     if (m.method === 'tools/list') return ok({ tools: MCP_TOOLS });
     if (m.method === 'tools/call') {
       const p = m.params || {};
-      try { const data = p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
+      try { const data = p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : p.name === 'transcribe_voice' ? await mcpTranscribe(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
       catch (e) { return ok({ isError: true, content: [{ type: 'text', text: 'error: ' + String(e && e.message || e) }] }); }
     }
     if (m.method === 'resources/list') return ok({ resources: [] });
