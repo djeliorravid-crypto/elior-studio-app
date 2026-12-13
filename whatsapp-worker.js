@@ -58,7 +58,8 @@ async function graphProof(token, env) {
   // Meta DOES require appsecret_proof on this System-User token
   // (confirmed 4.9.26: no proof -> "required"). Sign every call with
   // META_APP_SECRET — the secret of the app that owns the token.
-  const secret = env && env.META_APP_SECRET;
+  const isAsstTok = !!(env && env.ASSISTANT_TOKEN && String(token || '').trim() === String(env.ASSISTANT_TOKEN).trim());
+  const secret = env && (isAsstTok ? (env.META_APP_SECRET_ASSISTANT || '') : env.META_APP_SECRET);
   if (!secret || !token) return '';
   const ck = token.slice(-12);
   if (_proofCache[ck]) return _proofCache[ck];
@@ -80,7 +81,12 @@ async function graphFetch(path, token, env, init) {
   // Meta credentials stay encrypted on their end. Routes every Graph
   // call (send / media / mark-read) when DUALHOOK_KEY is set.
   const dh = env && env.DUALHOOK_KEY && String(env.DUALHOOK_KEY).trim();
-  if (dh) {
+  // v705: the DualHook key belongs to the business number's connection only. The assistant number
+  // (ASSISTANT_PHONE_ID) is not on DualHook — sending it through DualHook made every call "key for the
+  // wrong connection". Those calls go straight to Meta with the assistant's own token.
+  const asst = env && env.ASSISTANT_PHONE_ID && String(env.ASSISTANT_PHONE_ID).trim();
+  const isAsst = !!(asst && (String(path).startsWith(asst) || (env.ASSISTANT_TOKEN && String(token || '').trim() === String(env.ASSISTANT_TOKEN).trim())));
+  if (dh && !isAsst) {
     init.headers = Object.assign({ 'Authorization': 'Bearer ' + dh }, init.headers || {});
     return fetch('https://api.dualhook.com/v25.0/' + path, init);
   }
