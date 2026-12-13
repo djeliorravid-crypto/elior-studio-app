@@ -5136,6 +5136,7 @@ async function _mptHealthSync(manual) {
       if (e.steps !== n) { e.steps = n; st.health[d.date] = e; changed++; }
     });
     if (changed) mpSave(st);
+    try { _netDiag('health', 'days=' + days.length + ' withSteps=' + days.filter(d => Number(d.steps) > 0).length); } catch (_) {}
     // v704: the same daily steps also go to the server so Claude can read them (list_steps) — no Shortcut needed
     try { const out = {}; days.forEach(d => { const n = Math.round(Number(d.steps) || 0); if (d.date && n > 0) out[d.date] = { steps: n, at: Date.now(), via: 'health' }; });
       if (Object.keys(out).length) fetch(_SYNC_REST + '/studio_health/steps.json', { method: 'PATCH', body: JSON.stringify(out) }).catch(() => {}); } catch (_) {}
@@ -5147,6 +5148,7 @@ async function _mptHealthSync(manual) {
     try { _mptRenderWeekChips(); } catch (_) {}
     try { renderMyPathBoard(); } catch (_) {}
   } catch (e) {
+    try { _netDiag('health', 'ERR ' + String(e && e.message || e).slice(0, 80)); } catch (_) {}
     if (manual) toast('סנכרון Health נכשל — ' + (e && e.message || 'שגיאה'));
   } finally {
     _mptHKBusy = false;
@@ -5160,7 +5162,12 @@ function _mptHealthAutoSync() {
     connected = localStorage.getItem('hk_connected') === '1';
     last = Number(localStorage.getItem('hk_synced_at')) || 0;
   } catch (_) {}
-  if (!connected) return;                       // no auto-prompt before first tap
+  // v706: no page to find — on the iPhone the app asks for Health once by itself, then syncs on every open
+  if (!connected) {
+    if (document.documentElement.classList.contains('mac-app')) return;
+    let asked = false; try { asked = localStorage.getItem('hk_asked') === '1'; localStorage.setItem('hk_asked', '1'); } catch (_) {}
+    if (asked) return;
+  }
   if (Date.now() - last < 5 * 60 * 1000) return;
   _mptHealthSync(false);
 }
