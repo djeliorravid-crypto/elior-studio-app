@@ -1950,6 +1950,8 @@ async function mcpTool(name, a) {
   }
   if (name === 'list_steps') {
     const all = await dbGet('/studio_health/steps.json') || {};
+    try { const mp = await dbGet('/studio_data/my_path.json'); const h = (mp && mp.health) || {};   // the fitness page's own copy
+      Object.keys(h).forEach(d => { if (!all[d] && h[d] && h[d].steps) all[d] = { steps: h[d].steps }; }); } catch (_) {}
     return Object.keys(all).filter(d => inRange(d, a.from, a.to)).sort().map(d => ({ date: d, steps: all[d].steps }));
   }
   if (name === 'list_tasks') {

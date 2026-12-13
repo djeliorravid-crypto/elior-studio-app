@@ -5136,6 +5136,9 @@ async function _mptHealthSync(manual) {
       if (e.steps !== n) { e.steps = n; st.health[d.date] = e; changed++; }
     });
     if (changed) mpSave(st);
+    // v704: the same daily steps also go to the server so Claude can read them (list_steps) — no Shortcut needed
+    try { const out = {}; days.forEach(d => { const n = Math.round(Number(d.steps) || 0); if (d.date && n > 0) out[d.date] = { steps: n, at: Date.now(), via: 'health' }; });
+      if (Object.keys(out).length) fetch(_SYNC_REST + '/studio_health/steps.json', { method: 'PATCH', body: JSON.stringify(out) }).catch(() => {}); } catch (_) {}
     try {
       localStorage.setItem('hk_connected', '1');
       localStorage.setItem('hk_synced_at', String(Date.now()));
@@ -5168,6 +5171,7 @@ try {
   const _capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   if (_capApp && _capApp.addListener) _capApp.addListener('resume', () => { try { _mptHealthAutoSync(); } catch (_) {} });
 } catch (_) {}
+document.addEventListener('DOMContentLoaded', () => setTimeout(() => { try { _mptHealthAutoSync(); } catch (_) {} }, 8000));
 let _mptLastDay = null;
 setInterval(() => {
   try {
