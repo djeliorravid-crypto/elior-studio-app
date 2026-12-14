@@ -1874,7 +1874,7 @@ const MCP_TOOLS = [
   { name: 'delete_item', description: 'WRITE / DESTRUCTIVE: delete one record by id. kind = payment | expense | event | client | task | production. Requires confirm: true. Ask Elior first. A copy of the deleted record is kept in the audit log.', inputSchema: { type: 'object', required: ['kind', 'id', 'confirm'], properties: { kind: { type: 'string', enum: ['payment', 'expense', 'event', 'client', 'task', 'production'] }, id: { type: 'string' }, confirm: { type: 'boolean' } } } },
   { name: 'transcribe_voice', description: 'Transcribe one WhatsApp voice note (key from whatsapp_messages) and save the transcript in the app. Works while WhatsApp still keeps the audio (about 30 days).', inputSchema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } } },
   { name: 'backfill_voice', description: 'Transcribe older voice notes that have no transcript yet, a few per call (call again until remaining is 0). Returns counts.', inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'how many in this call (default 6, max 8)' } } } },
-  { name: 'list_steps', description: "Elior's daily step count (from Apple Health via an iPhone Shortcut) between two dates (YYYY-MM-DD).", inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
+  { name: 'list_steps', description: "Elior's daily step count from Apple Health (synced by the Maestro iPhone app) between two dates (YYYY-MM-DD), with when each day was last updated.", inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
   { name: 'get_bank_balance', description: "Elior's latest Discount bank account balance (ILS) from the bank's daily SMS, with when it arrived, plus recent history.", inputSchema: { type: 'object', properties: { history_days: { type: 'number', description: 'how many days of history (default 14)' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
@@ -1983,7 +1983,7 @@ async function mcpTool(name, a) {
     const all = await dbGet('/studio_health/steps.json') || {};
     try { const mp = await dbGet('/studio_data/my_path.json'); const h = (mp && mp.health) || {};   // the fitness page's own copy
       Object.keys(h).forEach(d => { if (!all[d] && h[d] && h[d].steps) all[d] = { steps: h[d].steps }; }); } catch (_) {}
-    return Object.keys(all).filter(d => inRange(d, a.from, a.to)).sort().map(d => ({ date: d, steps: all[d].steps }));
+    return Object.keys(all).filter(d => inRange(d, a.from, a.to)).sort().map(d => ({ date: d, steps: all[d].steps, updated: all[d].at ? new Date(all[d].at).toISOString() : '' }));
   }
   if (name === 'list_tasks') {
     return asList(await dbGet('/studio_data/daily_tasks.json')).filter(t => !t.deleted && inRange(t.date, a.from, a.to) && (!a.open_only || !t.done))
@@ -2077,6 +2077,8 @@ async function mcpHandle(request, env, url) {
   // v708: <mcp address>/bank — an iPhone automation forwards Discount's daily "יתרה בחשבון" SMS.
   // Only the balance number and the time are kept; the SMS text itself is never stored.
   const bank = key.endsWith('/bank'); if (bank) key = key.slice(0, -5);
+  // v709: <mcp address>/health — a separate, steps-only MCP server (for the Claude Duet assistant)
+  const healthOnly = key.endsWith('/health'); if (healthOnly) key = key.slice(0, -7);
   if (!want || key !== want) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: H });
   if (bank) {
     if (request.method !== 'POST') return new Response(JSON.stringify({ error: 'POST only' }), { status: 405, headers: H });
@@ -2103,12 +2105,15 @@ async function mcpHandle(request, env, url) {
   const one = async m => {
     if (!m || m.id === undefined || m.id === null) return null;   // notifications get no reply
     const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), err = (code, message) => ({ jsonrpc: '2.0', id: m.id, error: { code, message } });
+    if (m.method === 'initialize' && healthOnly) return ok({ protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'elior-steps', version: '1.0.0' },
+      instructions: "Elior's daily step counts from Apple Health (read only). Use list_steps with a date range (YYYY-MM-DD). Today's number updates each time the Maestro app is opened on his iPhone." });
     if (m.method === 'initialize') return ok({ protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'studiopro', version: '1.0.0' },
       instructions: 'Elior Ravid studio data (StudioPro / Maestro): clients, schedule, productions, payments, expenses, WhatsApp. Amounts in ILS. Tools marked WRITE change the app; confirm with Elior before any WRITE, and always before send_whatsapp. Nothing is ever deleted through this server, and no receipts are issued.' });
     if (m.method === 'ping') return ok({});
-    if (m.method === 'tools/list') return ok({ tools: MCP_TOOLS });
+    if (m.method === 'tools/list') return ok({ tools: healthOnly ? MCP_TOOLS.filter(t => t.name === 'list_steps') : MCP_TOOLS });
     if (m.method === 'tools/call') {
       const p = m.params || {};
+      if (healthOnly && p.name !== 'list_steps') return ok({ isError: true, content: [{ type: 'text', text: 'this server only has list_steps' }] });
       try { const data = p.name === 'backfill_voice' ? await mcpBackfill(env, p.arguments || {}) : p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : p.name === 'transcribe_voice' ? await mcpTranscribe(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
       catch (e) { return ok({ isError: true, content: [{ type: 'text', text: 'error: ' + String(e && e.message || e) }] }); }
     }

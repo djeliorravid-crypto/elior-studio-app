@@ -5136,7 +5136,7 @@ async function _mptHealthSync(manual) {
       if (e.steps !== n) { e.steps = n; st.health[d.date] = e; changed++; }
     });
     if (changed) mpSave(st);
-    try { _netDiag('health', 'days=' + days.length + ' withSteps=' + days.filter(d => Number(d.steps) > 0).length); } catch (_) {}
+    try { _netDiag('health', 'at=' + new Date().toTimeString().slice(0, 5) + ' days=' + days.length + ' withSteps=' + days.filter(d => Number(d.steps) > 0).length); } catch (_) {}
     // v704: the same daily steps also go to the server so Claude can read them (list_steps) — no Shortcut needed
     try { const out = {}; days.forEach(d => { const n = Math.round(Number(d.steps) || 0); if (d.date && n > 0) out[d.date] = { steps: n, at: Date.now(), via: 'health' }; });
       if (Object.keys(out).length) fetch(_SYNC_REST + '/studio_health/steps.json', { method: 'PATCH', body: JSON.stringify(out) }).catch(() => {}); } catch (_) {}
@@ -5168,7 +5168,7 @@ function _mptHealthAutoSync() {
     let asked = false; try { asked = localStorage.getItem('hk_asked') === '1'; localStorage.setItem('hk_asked', '1'); } catch (_) {}
     if (asked) return;
   }
-  if (Date.now() - last < 5 * 60 * 1000) return;
+  if (Date.now() - last < 60 * 1000) return;   // v709: at most once a minute (was 5)
   _mptHealthSync(false);
 }
 // Fresh steps every time the app returns to the foreground, and a
@@ -5178,7 +5178,11 @@ try {
   const _capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   if (_capApp && _capApp.addListener) _capApp.addListener('resume', () => { try { _mptHealthAutoSync(); } catch (_) {} });
 } catch (_) {}
-document.addEventListener('DOMContentLoaded', () => setTimeout(() => { try { _mptHealthAutoSync(); } catch (_) {} }, 8000));
+// v709: run 2s after launch (a quick peek used to close the app before the 8s timer), on every return to
+// the app, and every 15 minutes while it is open
+document.addEventListener('DOMContentLoaded', () => setTimeout(() => { try { _mptHealthAutoSync(); } catch (_) {} }, 2000));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => { try { _mptHealthAutoSync(); } catch (_) {} }, 800); });
+setInterval(() => { if (document.visibilityState === 'visible') try { _mptHealthAutoSync(); } catch (_) {} }, 15 * 60 * 1000);
 let _mptLastDay = null;
 setInterval(() => {
   try {
