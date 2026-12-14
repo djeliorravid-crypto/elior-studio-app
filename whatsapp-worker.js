@@ -1907,13 +1907,15 @@ async function mcpTool(name, a) {
   }
   if (name === 'whatsapp_messages') {
     const lim = Math.min(300, Math.max(1, Number(a.limit) || 50)), ph = String(a.phone || '').replace(/\D/g, '');
-    const [msgs, names] = await Promise.all([dbGet('/whatsapp/msgs.json?orderBy=%22$key%22&limitToLast=' + (ph ? 1500 : lim)), dbGet('/whatsapp/names.json')]);
+    const [msgs, names0, disp] = await Promise.all([dbGet('/whatsapp/msgs.json?orderBy=%22$key%22&limitToLast=' + (ph ? 1500 : lim)), dbGet('/whatsapp/names.json'), dbGet('/whatsapp/display_names.json')]);
+    const names = Object.assign({}, names0 || {}, disp || {});   // his own names for people win over WhatsApp profile names
     Object.keys(msgs || {}).forEach(k => { if (msgs[k]) msgs[k]._k = k; });
     return asList(msgs).filter(m => !ph || String(m.phone || '').includes(ph)).slice(-lim)
       .map(m => ({ key: m._k, voice: m.type === 'audio' || /^🎤/.test(m.text || ''), at: m.ts ? new Date(m.ts).toISOString() : '', direction: m.dir === 'out' ? 'sent' : 'received', phone: m.phone, name: (names && names[m.phone]) || '', text: m.text || (m.type ? '[' + m.type + ']' : '') }));
   }
   if (name === 'whatsapp_waiting') {
-    const [w, names] = await Promise.all([dbGet('/whatsapp/waiting.json'), dbGet('/whatsapp/names.json')]);
+    const [w, names0, disp] = await Promise.all([dbGet('/whatsapp/waiting.json'), dbGet('/whatsapp/names.json'), dbGet('/whatsapp/display_names.json')]);
+    const names = Object.assign({}, names0 || {}, disp || {});
     return Object.keys(w || {}).map(ph => ({ phone: ph, name: (names && names[ph]) || '', since: w[ph] && w[ph].ts ? new Date(w[ph].ts).toISOString() : '', last: (w[ph] && w[ph].text) || '' }));
   }
   const now = Date.now(), today = new Date(now + 2 * 3600e3).toISOString().slice(0, 10);

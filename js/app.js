@@ -12471,6 +12471,26 @@ async function _waSyncPhoneBook() {
     }
   } catch (_) {}
 }
+// v707: the names Elior knows people by (his renames → clients → iPhone contacts) go to the server, but ONLY
+// for numbers that are in his WhatsApp conversations — never the whole address book. Claude (MCP) shows them.
+let _waNamesPubT = 0;
+function _waPublishNames() {
+  clearTimeout(_waNamesPubT);
+  _waNamesPubT = setTimeout(() => { try {
+    const out = {};
+    (_waConvs || []).forEach(c => { if (!c || !c.phone) return; const n = _waRenames[c.phone] || c.client || _waPhoneBook[c.phone]; if (n && String(n).trim()) out[c.phone] = String(n).trim().slice(0, 80); });
+    const sig = JSON.stringify(out); if (!Object.keys(out).length || sig === localStorage.getItem('wa_names_pub')) return;
+    fetch(_SYNC_REST + '/whatsapp/display_names.json', { method: 'PATCH', body: sig }).then(r => { if (r.ok) try { localStorage.setItem('wa_names_pub', sig); } catch (_) {} }).catch(() => {});
+  } catch (_) {} }, 4000);
+}
+// iPhone: ask for Contacts once by itself (no page to find), then keep names fresh on every open
+document.addEventListener('DOMContentLoaded', () => setTimeout(async () => {
+  try {
+    if (document.documentElement.classList.contains('mac-app')) return;
+    if (!(window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.ContactsBridge)) return;
+    await _waSyncPhoneBook(); _waPublishNames();
+  } catch (_) {}
+}, 12000));
 function _waEpoch() {
   // "קו אפס" — his explicit ask: archived people he deliberately
   // ignores must not appear. Only messages arriving AFTER the first
@@ -12540,6 +12560,7 @@ function _waProcess(raw) {
    } catch (_) { delete c.ins; c.cls = c.cls || 'lead'; return c; }
   }).sort((a, b) => (Number(b.lastTs) || 0) - (Number(a.lastTs) || 0));
   _waConvs = list;
+  try { _waPublishNames(); } catch (_) {}
   // Persist for instant paint on next launch + morning-brief summary.
   try { localStorage.setItem('wa_cache', JSON.stringify(list.slice(0, 60))); } catch (_) {}
   // Cache the RAW messages too — gives the next cold-boot full-fidelity
