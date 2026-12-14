@@ -1831,6 +1831,22 @@ async function processWebhook(body, env) {
 // WhatsApp messages. Auth: the path key must equal sha256(SEND_SECRET|mcp).
 // ════════════════════════════════════════════════════════════════
 const DBR = 'https://elior-studio-default-rtdb.firebaseio.com';
+// "יתרה בחשבון ... 12,345.67" / "-1,234.50" / "יתרה: מינוס 300" → number (ILS), or null
+function parseBalance(t) {
+  t = String(t || '').replace(/[‎‏‪-‮]/g, '');
+  if (/^\s*-?[\d,]+(\.\d+)?\s*$/.test(t)) return Number(t.replace(/,/g, ''));
+  const i = t.search(/יתרה|יתרת/); const seg = i >= 0 ? t.slice(i) : t;
+  const NUM = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)';
+  const toN = (pre, num, post) => { let n = Number(num.replace(/,/g, '')); if (/-|מינוס/.test(pre || '') || post === '-') n = -n; return isFinite(n) ? n : null; };
+  // 1) the amount that carries a currency mark (ש"ח / ₪ / שח / ILS) — skips account and date numbers
+  const cur = [...seg.matchAll(new RegExp('(-\\s*|מינוס\\s*)?' + NUM + '\\s*(-)?\\s*(?:ש"ח|ש״ח|שח|₪|ILS|NIS)', 'g'))];
+  if (cur.length) { const m = cur[cur.length - 1]; return toN(m[1], m[2], m[3]); }
+  const cur2 = [...seg.matchAll(new RegExp('(?:₪|ILS|NIS)\\s*(-\\s*)?' + NUM, 'g'))];
+  if (cur2.length) { const m = cur2[cur2.length - 1]; return toN(m[1], m[2]); }
+  // 2) otherwise the amount right after "היא" / ":" (with decimals or thousands separators)
+  const m = seg.match(new RegExp('(?:היא|הינה|:)\\s*(-\\s*|מינוס\\s*)?' + NUM + '\\s*(-)?'));
+  return m ? toN(m[1], m[2], m[3]) : null;
+}
 async function mcpKey(env) { const s = sendSecret(env); return s ? (await sha256hex(s + '|mcp')) : ''; }
 const MCP_TOOLS = [
   { name: 'list_clients', description: 'All clients of the studio (name, phone, status, notes).', inputSchema: { type: 'object', properties: { search: { type: 'string', description: 'Optional text to filter by name or phone' } } } },
@@ -1859,6 +1875,7 @@ const MCP_TOOLS = [
   { name: 'transcribe_voice', description: 'Transcribe one WhatsApp voice note (key from whatsapp_messages) and save the transcript in the app. Works while WhatsApp still keeps the audio (about 30 days).', inputSchema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } } },
   { name: 'backfill_voice', description: 'Transcribe older voice notes that have no transcript yet, a few per call (call again until remaining is 0). Returns counts.', inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'how many in this call (default 6, max 8)' } } } },
   { name: 'list_steps', description: "Elior's daily step count (from Apple Health via an iPhone Shortcut) between two dates (YYYY-MM-DD).", inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
+  { name: 'get_bank_balance', description: "Elior's latest Discount bank account balance (ILS) from the bank's daily SMS, with when it arrived, plus recent history.", inputSchema: { type: 'object', properties: { history_days: { type: 'number', description: 'how many days of history (default 14)' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
 // ids returned by the read tools so Claude can refer to items
@@ -1956,6 +1973,12 @@ async function mcpTool(name, a) {
       if (a.title !== undefined) { x.title = a.title; x.name = a.title; } if (a.client !== undefined) { x.client = a.client; x.clientName = a.client; }
       x._u = now; return { list: L, id: x.id }; }, 'update_production');
   }
+  if (name === 'get_bank_balance') {
+    const [latest, hist] = await Promise.all([dbGet('/studio_bank/latest.json'), dbGet('/studio_bank/history.json?orderBy=%22$key%22&limitToLast=60')]);
+    const since = Date.now() - (Number(a.history_days) || 14) * 864e5;
+    return { latest: latest ? { balance: latest.balance, received: new Date(latest.at).toISOString() } : null,
+      history: Object.values(hist || {}).filter(h => h.at >= since).sort((x, y) => x.at - y.at).map(h => ({ date: h.date, balance: h.balance })) };
+  }
   if (name === 'list_steps') {
     const all = await dbGet('/studio_health/steps.json') || {};
     try { const mp = await dbGet('/studio_data/my_path.json'); const h = (mp && mp.health) || {};   // the fitness page's own copy
@@ -2051,7 +2074,20 @@ async function mcpHandle(request, env, url) {
   let key = url.pathname.slice(5).replace(/\/+$/, ''); const want = await mcpKey(env);
   // v703: <mcp address>/steps — the iPhone Shortcut posts the day's step count here
   const steps = key.endsWith('/steps'); if (steps) key = key.slice(0, -6);
+  // v708: <mcp address>/bank — an iPhone automation forwards Discount's daily "יתרה בחשבון" SMS.
+  // Only the balance number and the time are kept; the SMS text itself is never stored.
+  const bank = key.endsWith('/bank'); if (bank) key = key.slice(0, -5);
   if (!want || key !== want) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: H });
+  if (bank) {
+    if (request.method !== 'POST') return new Response(JSON.stringify({ error: 'POST only' }), { status: 405, headers: H });
+    let b = {}; try { b = await request.json(); } catch (_) {}
+    const bal = parseBalance(String(b.text || b.balance || ''));
+    if (bal === null) return new Response(JSON.stringify({ error: 'no balance found in the message' }), { status: 400, headers: H });
+    const now = Date.now(), rec = { balance: bal, at: now, date: new Date(now + 2 * 3600e3).toISOString().slice(0, 10) };
+    await fetch(DBR + '/studio_bank/latest.json', { method: 'PUT', body: JSON.stringify(rec) });
+    await fetch(DBR + '/studio_bank/history/' + now + '.json', { method: 'PUT', body: JSON.stringify(rec) });
+    return new Response(JSON.stringify({ ok: true, balance: bal }), { headers: H });
+  }
   if (steps) {
     if (request.method !== 'POST') return new Response(JSON.stringify({ error: 'POST only' }), { status: 405, headers: H });
     let b = {}; try { b = await request.json(); } catch (_) {}
