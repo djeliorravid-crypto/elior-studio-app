@@ -18,6 +18,50 @@
 
 import UIKit
 import Capacitor
+import HealthKit
+
+// ── Steps in the background (v710) ──────────────────────────────────
+// iOS wakes the app (about once an hour, even when it is closed) when Apple
+// Health gets new steps. We read today's total and send just {date: steps}
+// to the studio database, so Claude's list_steps stays current without
+// opening the app. Only runs once Health access was already granted in the
+// app; never asks for anything in the background. Any failure is silent.
+final class StepsBackgroundSync {
+    static let shared = StepsBackgroundSync()
+    private let store = HKHealthStore()
+    private var started = false
+
+    func start() {
+        guard !started, HKHealthStore.isHealthDataAvailable(),
+              let type = HKQuantityType.quantityType(forIdentifier: .stepCount) else { return }
+        started = true
+        let q = HKObserverQuery(sampleType: type, predicate: nil) { [weak self] _, done, err in
+            guard err == nil, let self = self else { done(); return }
+            self.pushToday { done() }
+        }
+        store.execute(q)
+        store.enableBackgroundDelivery(for: type, frequency: .hourly) { _, _ in }
+    }
+
+    private func pushToday(_ finish: @escaping () -> Void) {
+        guard let type = HKQuantityType.quantityType(forIdentifier: .stepCount) else { finish(); return }
+        let cal = Calendar.current, now = Date(), start = cal.startOfDay(for: now)
+        let pred = HKQuery.predicateForSamples(withStart: start, end: now, options: .strictStartDate)
+        let q = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: pred, options: .cumulativeSum) { _, stats, _ in
+            let steps = Int((stats?.sumQuantity()?.doubleValue(for: HKUnit.count()) ?? 0).rounded())
+            guard steps > 0 else { finish(); return }
+            let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+            let day = f.string(from: now)
+            let body: [String: Any] = [day: ["steps": steps, "at": Int(now.timeIntervalSince1970 * 1000), "via": "bg"]]
+            guard let url = URL(string: "https://elior-studio-default-rtdb.firebaseio.com/studio_health/steps.json"),
+                  let data = try? JSONSerialization.data(withJSONObject: body) else { finish(); return }
+            var req = URLRequest(url: url); req.httpMethod = "PATCH"; req.httpBody = data; req.timeoutInterval = 20
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            URLSession.shared.dataTask(with: req) { _, _, _ in finish() }.resume()
+        }
+        store.execute(q)
+    }
+}
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -28,6 +72,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         if let shortcut = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
             UserDefaults.standard.set(shortcut.type, forKey: "pending_shortcut")
         }
+        // must be registered on every launch (incl. the background ones iOS does for Health)
+        StepsBackgroundSync.shared.start()
         return true
     }
 
