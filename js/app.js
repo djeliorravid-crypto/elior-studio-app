@@ -12656,6 +12656,7 @@ async function _waNotifSchedule(count) {
   const ids = [];
   for (let i = 0; i < 24; i++) ids.push(710100 + i);
   try { await LN.cancel({ notifications: ids.map(id => ({ id })) }); } catch (_) {}
+  return;   // v711: turned off at Elior's request (Claude Duet handles WhatsApp follow-ups); this only clears old ones
   if (!count) return;
   const body = count === 1 ? 'לקוח אחד מחכה לתשובה בוואטסאפ' : count + ' אנשים מחכים לתשובה בוואטסאפ';
   const base = new Date();

@@ -880,7 +880,8 @@ export default {
   // jobs then run hourly.
   async scheduled(event, env, ctx) {
     const jobs = [flushOutbox(env)];
-    if (new Date().getMinutes() === 0) jobs.push(hourlyPush(env));
+    // v711: the hourly "X מחכים לתשובה" push is off at Elior's request (Claude Duet handles it)
+    // if (new Date().getMinutes() === 0) jobs.push(hourlyPush(env));
     ctx.waitUntil(Promise.allSettled(jobs));
   }
 };
