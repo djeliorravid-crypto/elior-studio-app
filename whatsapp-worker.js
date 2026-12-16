@@ -1877,6 +1877,7 @@ const MCP_TOOLS = [
   { name: 'backfill_voice', description: 'Transcribe older voice notes that have no transcript yet, a few per call (call again until remaining is 0). Returns counts.', inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'how many in this call (default 6, max 8)' } } } },
   { name: 'list_steps', description: "Elior's daily step count from Apple Health (synced by the Maestro iPhone app) between two dates (YYYY-MM-DD), with when each day was last updated.", inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
   { name: 'get_bank_balance', description: "Elior's latest Discount bank account balance (ILS) from the bank's daily SMS, with when it arrived, plus recent history.", inputSchema: { type: 'object', properties: { history_days: { type: 'number', description: 'how many days of history (default 14)' } } } },
+  { name: 'issue_receipt', description: 'WRITE / OFFICIAL DOCUMENT: issue a Morning tax invoice-receipt (doc_type 320, amount includes VAT) or a plain receipt (400, for money received before 10.11.2026) for one payment (id from list_payments). Saves the document number and PDF link on the payment and marks it paid. Never issues twice for the same payment. Requires confirm: true — confirm the client, amount and description with Elior first.', inputSchema: { type: 'object', required: ['payment_id', 'confirm'], properties: { payment_id: { type: 'string' }, doc_type: { type: 'number', enum: [320, 400] }, description: { type: 'string' }, confirm: { type: 'boolean' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
 // ids returned by the read tools so Claude can refer to items
@@ -2049,6 +2050,50 @@ async function mcpBackfill(env, a) {
   const oldest = done ? null : null;
   return { done, failed, remaining: Math.max(0, left), without_audio_saved: noMedia };
 }
+// ── Morning (server-side keys only: MORNING_API_ID / MORNING_API_SECRET worker secrets) ──
+async function morningTokenSrv(env) {
+  const id = String(env.MORNING_API_ID || '').trim(), sec = String(env.MORNING_API_SECRET || '').trim();
+  if (!id || !sec) throw new Error('Morning keys are not set on the server');
+  const o = await fetch('https://api.morning.co/idp/v1/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ grant_type: 'client_credentials', client_id: id, client_secret: sec }) });
+  const oj = await o.json().catch(() => null); const t = oj && (oj.accessToken || oj.access_token); if (t) return t;
+  const r = await fetch('https://api.greeninvoice.co.il/api/v1/account/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, secret: sec }) });
+  const j = await r.json().catch(() => null); if (j && j.token) return j.token;
+  throw new Error('Morning did not give a token');
+}
+async function mcpReceipt(env, a) {
+  if (a.confirm !== true) throw new Error('confirm must be true — confirm client, amount and description with Elior first');
+  const T = Number(a.doc_type) === 400 ? 400 : 320;
+  const list = asList(await dbGet('/studio_data/income.json'));
+  const it = list.find(x => x.id === a.payment_id); if (!it) throw new Error('payment not found');
+  if (it.morningDocId) return { already: true, number: it.morningDocNumber || '', url: it.morningDocUrl || '' };
+  if (it.morningIssuing && Date.now() - it.morningIssuing < 10 * 60e3) throw new Error('a document for this payment is being issued right now — check Morning before trying again');
+  const amount = Number(it.amount); if (!(amount > 0)) throw new Error('payment has no amount');
+  const desc = String(a.description || it.description || 'שירותי אולפן').slice(0, 200);
+  await dbEditList('income', L => { const x = L.find(i => i.id === it.id); if (!x) return null; x.morningIssuing = Date.now(); x._u = Date.now(); return { list: L, id: x.id }; }, 'issue_receipt start');
+  const client = { name: String(it.clientName || it.client || 'לקוח').slice(0, 100) };
+  if (it.clientTaxId) client.taxId = String(it.clientTaxId).trim(); if (it.clientAddress) client.address = String(it.clientAddress).trim(); if (it.clientCity) client.city = String(it.clientCity).trim();
+  const payDate = it.receiptDate || (it.paidAt && String(it.paidAt).slice(0, 10)) || it.date || new Date().toISOString().slice(0, 10);
+  const body = { type: T, description: desc, lang: 'he', currency: 'ILS', client,
+    payment: [{ date: payDate, type: 4, price: amount, currency: 'ILS' }] };
+  if (T === 320) body.income = [{ description: desc, quantity: 1, price: amount, currency: 'ILS', vatType: 1 }];
+  if (it.morningPrId) { body.linkedDocumentIds = [it.morningPrId]; body.linkType = 1; }
+  let res = null, err = '';
+  try {
+    const tok = await morningTokenSrv(env);
+    const r = await fetch('https://api.greeninvoice.co.il/api/v1/documents', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) });
+    res = await r.json().catch(() => null);
+    if (!r.ok || !res || !res.id) err = (res && (res.errorMessage || res.message)) || ('Morning ' + r.status);
+  } catch (e) { err = String(e && e.message || e); }
+  if (err) {
+    await dbEditList('income', L => { const x = L.find(i => i.id === it.id); if (!x) return null; delete x.morningIssuing; x.morningError = err.slice(0, 120); x._u = Date.now(); return { list: L, id: x.id }; }, 'issue_receipt failed');
+    throw new Error('Morning refused: ' + err.slice(0, 200));
+  }
+  const url = (res.url && (res.url.he || res.url.origin || res.url.en)) || (typeof res.url === 'string' ? res.url : '');
+  await dbEditList('income', L => { const x = L.find(i => i.id === it.id); if (!x) return null;
+    delete x.morningIssuing; delete x.morningError; x.morningDocId = res.id; x.morningDocNumber = res.number; x.morningDocType = T; x.morningDocUrl = url;
+    if (x.status !== 'paid') { x.status = 'paid'; x.paidAt = x.paidAt || new Date().toISOString(); } x._u = Date.now(); return { list: L, id: x.id }; }, 'issue_receipt ' + T);
+  return { ok: true, number: res.number, url, type: T === 320 ? 'חשבונית מס קבלה' : 'קבלה' };
+}
 async function mcpTranscribe(env, a) {
   const k = String(a.key || '').replace(/[^\w-]/g, ''); if (!k) throw new Error('need key');
   const rec = await dbGet('/whatsapp/msgs/' + k + '.json'); if (!rec) throw new Error('message not found');
@@ -2109,13 +2154,13 @@ async function mcpHandle(request, env, url) {
     if (m.method === 'initialize' && healthOnly) return ok({ protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'elior-steps', version: '1.0.0' },
       instructions: "Elior's daily step counts from Apple Health (read only). Use list_steps with a date range (YYYY-MM-DD). Today's number updates each time the Maestro app is opened on his iPhone." });
     if (m.method === 'initialize') return ok({ protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'studiopro', version: '1.0.0' },
-      instructions: 'Elior Ravid studio data (StudioPro / Maestro): clients, schedule, productions, payments, expenses, WhatsApp. Amounts in ILS. Tools marked WRITE change the app; confirm with Elior before any WRITE, and always before send_whatsapp. Nothing is ever deleted through this server, and no receipts are issued.' });
+      instructions: 'Elior Ravid studio data (StudioPro / Maestro): clients, schedule, productions, payments, expenses, WhatsApp. Amounts in ILS. Tools marked WRITE change the app; confirm with Elior before any WRITE, and always before send_whatsapp. Deleting and issuing Morning documents (issue_receipt) need confirm: true — always confirm with Elior first.' });
     if (m.method === 'ping') return ok({});
     if (m.method === 'tools/list') return ok({ tools: healthOnly ? MCP_TOOLS.filter(t => t.name === 'list_steps') : MCP_TOOLS });
     if (m.method === 'tools/call') {
       const p = m.params || {};
       if (healthOnly && p.name !== 'list_steps') return ok({ isError: true, content: [{ type: 'text', text: 'this server only has list_steps' }] });
-      try { const data = p.name === 'backfill_voice' ? await mcpBackfill(env, p.arguments || {}) : p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : p.name === 'transcribe_voice' ? await mcpTranscribe(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
+      try { const data = p.name === 'issue_receipt' ? await mcpReceipt(env, p.arguments || {}) : p.name === 'backfill_voice' ? await mcpBackfill(env, p.arguments || {}) : p.name === 'send_whatsapp' ? await mcpSend(env, p.arguments || {}) : p.name === 'transcribe_voice' ? await mcpTranscribe(env, p.arguments || {}) : await mcpTool(p.name, p.arguments); return ok({ content: [{ type: 'text', text: JSON.stringify(data) }] }); }
       catch (e) { return ok({ isError: true, content: [{ type: 'text', text: 'error: ' + String(e && e.message || e) }] }); }
     }
     if (m.method === 'resources/list') return ok({ resources: [] });
