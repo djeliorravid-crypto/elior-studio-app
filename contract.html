@@ -246,6 +246,8 @@ function _payClause(p) {
   const how = plan === 'full' ? 'ההשקעה תשולם במלואה בתחילת העבודה' : plan === 'inst' ? 'ההשקעה תשולם ב־' + n + ' תשלומים חודשיים, כמפורט להלן' : plan === 'custom' ? 'ההשקעה תשולם כמפורט להלן' : 'ההשקעה תשולם בשני תשלומים, כמפורט להלן';
   return how + (p.method ? ', ב' + p.method : '') + '.';
 }
+// v712: optional VAT (price given before VAT) — existing contracts have no vatRate and are unchanged
+function _vatParts(total, c){ const r = parseFloat(c && c.vatRate) || 0; if (!(r > 0)) return { r: 0, vat: 0, gross: total }; const vat = Math.round(total * r / 100); return { r, vat, gross: total + vat }; }
 function _discAmt(sub, d){
   if (!d || !(parseFloat(d.v) > 0)) return 0;
   const a = d.mode === 'pct' ? Math.round(sub * Math.min(100, parseFloat(d.v)) / 100) : Math.round(parseFloat(d.v));
@@ -259,7 +261,7 @@ function render(c){
   const breakdown = _ctrPriceBreakdown(c);
   const extras = c.extras || [];
   const sub = breakdown.base + extras.reduce(function(s,e){ return s + (parseFloat(e.price)||0); }, 0);
-  const disc = _discAmt(sub, c.discount), total = sub - disc;
+  const disc = _discAmt(sub, c.discount), net = sub - disc, VP = _vatParts(net, c), total = VP.gross;
   const halfA = Math.round(total / 2), halfB = total - halfA;
   const producer = escHtml(c.producerName || 'אליאור רביד');
   const first = escHtml(String(c.clientName || '').trim().split(' ')[0]);
@@ -279,7 +281,9 @@ function render(c){
     'ההקלטה הסופית (המאסטר) שייכת לאמן/ית במלואה, והאמן/ית רשאי/ת לעשות בה כל שימוש. ' + rights + '.',
     'ביטול או דחייה של סשן ייעשו בהודעה של <b>48 שעות</b> מראש לפחות.',
     _payClause(c.payment) + ' הקבצים הסופיים יימסרו עם השלמת התשלום המלא.'
-  ];
+  ].concat((c.extraClauses || []).filter(Boolean).map(escHtml));
+  if (c.musiciansSeparate) know[0] = know[0].replace('הקלטה, הפקה מוזיקלית', 'כתיבה, הלחנה, הקלטה, הפקה מוזיקלית');
+  if (c.musiciansSeparate) know.splice(1, 0, 'התשלום עבור <b>כל הנגנים</b> בהפקה ישולם על-ידי האמן/ית <b>בנפרד</b>, ואינו כלול במחיר ההפקה.');
   const pWhen = c.producerSignedAt ? new Date(c.producerSignedAt).toLocaleDateString('he-IL') : (c.createdAt ? new Date(c.createdAt).toLocaleDateString('he-IL') : '');
 
   document.getElementById('root').innerHTML = '<div class="wrap one">'
@@ -292,12 +296,14 @@ function render(c){
     + '<div class="lbl2">מה כולל הפרויקט</div><div class="tiles">' + tiles.map(t => '<div class="tile"><span class="ti">' + t[0] + '</span><span>' + t[1] + '</span></div>').join('') + '</div>'
     + (extras.length ? '<div class="extra">כולל גם: ' + extras.map(e => escHtml(e.label || '')).filter(Boolean).join(' · ') + '</div>' : '')
 
-    + '<div class="lbl2">תנאי ההסכם</div><div class="card terms"><div class="parties">הסכם זה נערך בין <b>' + producer + '</b> (״המפיק״) לבין <b>' + escHtml(c.clientName || '') + '</b> (״האמן/ית״), ביום ' + new Date(c.createdAt || Date.now()).toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' }) + '.</div>' + know.map((t, i) => '<div class="t1"><span class="n">' + (i + 1) + '</span><span>' + t + '</span></div>').join('') + '</div>'
+    + '<div class="lbl2">תנאי ההסכם</div><div class="card terms"><div class="parties">הסכם זה נערך בין <b>' + producer + '</b>' + (c.producerDetails ? ' (' + escHtml(c.producerDetails) + ')' : '') + ' (״המפיק״) לבין <b>' + escHtml(c.clientName || '') + '</b> (״האמן/ית״), ביום ' + new Date(c.createdAt || Date.now()).toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' }) + '.</div>' + know.map((t, i) => '<div class="t1"><span class="n">' + (i + 1) + '</span><span>' + t + '</span></div>').join('') + '</div>'
 
     + '<div class="lbl2">ההשקעה</div><div class="card inv2">'
       + (disc ? '<div class="r"><span>מחיר ההפקה</span><span class="was">' + fmtMoney(sub) + '</span></div>'
         + '<div class="r gift"><span>' + (c.discount && c.discount.note ? escHtml(c.discount.note) : 'הנחה אישית') + (c.discount && c.discount.mode === 'pct' ? ' · ' + parseFloat(c.discount.v) + '%' : '') + '</span><span>−' + fmtMoney(disc) + '</span></div>' : '')
-      + '<div class="r pay"><span>' + (disc ? 'לתשלום' : 'סך ההשקעה') + '</span><span>' + fmtMoney(total) + '</span></div>'
+      + (VP.r ? '<div class="r"><span>' + (disc ? 'אחרי הנחה, ' : 'מחיר ההפקה, ') + 'לפני מע״מ</span><span>' + fmtMoney(net) + '</span></div><div class="r"><span>מע״מ ' + VP.r + '%</span><span>' + fmtMoney(VP.vat) + '</span></div>' : '')
+      + '<div class="r pay"><span>' + (VP.r ? 'סה״כ כולל מע״מ' : (disc ? 'לתשלום' : 'סך ההשקעה')) + '</span><span>' + fmtMoney(total) + '</span></div>'
+      + (c.payment && c.payment.plan === 'custom' && !c.payment.note ? '<div class="paynote"><b>חלוקת התשלומים:</b> ________________________________</div>' : '')
       + (() => { const rows = _payRows(total, c.payment), p = c.payment || {};
           return (rows.length ? '<div class="split' + (rows.length > 2 ? ' many' : '') + '">' + rows.map(r => '<span><small>' + escHtml(r.t) + '</small><b>' + fmtMoney(r.v) + '</b></span>').join('') + '</div>' : '')
             + (p.method || p.note ? '<div class="paynote">' + (p.method ? '<b>אמצעי תשלום:</b> ' + escHtml(p.method) : '') + (p.method && p.note ? '<br>' : '') + (p.note ? escHtml(p.note) : '') + '</div>' : ''); })() + '</div>'
@@ -329,7 +335,7 @@ function buildPdfPrintable(c){
   const breakdown = _ctrPriceBreakdown(c);
   const extrasTotal = (c.extras || []).reduce(function(s,e){ return s + (parseFloat(e.price)||0); }, 0);
   const sub = breakdown.base + extrasTotal, disc = _discAmt(sub, c.discount);
-  const total = sub - disc;
+  const net = sub - disc, VP = _vatParts(net, c), total = VP.gross;
   const halfA = Math.round(total / 2);
   const halfB = total - halfA;
 
@@ -358,7 +364,8 @@ function buildPdfPrintable(c){
     priceRows += '<tr><td style="' + rowCellL + '">' + escHtml(e.label || '') + '</td><td style="' + rowCellR + '">' + fmtMoney(e.price || 0) + '</td></tr>';
   });
   if (disc) priceRows += '<tr><td style="' + rowCellL + ';color:#2c5545">' + escHtml((c.discount && c.discount.note) || 'הנחה') + '</td><td style="' + rowCellR + ';color:#2c5545">−' + fmtMoney(disc) + '</td></tr>';
-  priceRows += '<tr><td style="padding:8px 0 0;font-weight:900;font-size:14px;border-top:1.5px solid #8a8fae;color:#161c45">סה"כ</td>' +
+  if (VP.r) priceRows += '<tr><td style="' + rowCellL + '">לפני מע״מ</td><td style="' + rowCellR + '">' + fmtMoney(net) + '</td></tr><tr><td style="' + rowCellL + '">מע״מ ' + VP.r + '%</td><td style="' + rowCellR + '">' + fmtMoney(VP.vat) + '</td></tr>';
+  priceRows += '<tr><td style="padding:8px 0 0;font-weight:900;font-size:14px;border-top:1.5px solid #8a8fae;color:#161c45">' + (VP.r ? 'סה"כ כולל מע"מ' : 'סה"כ') + '</td>' +
                '<td style="padding:8px 0 0;font-weight:900;font-size:15px;border-top:1.5px solid #8a8fae;color:#6b7299;text-align:left;white-space:nowrap">' + fmtMoney(total) + '</td></tr>';
 
   const songsBlock = songs.length > 1
@@ -468,8 +475,10 @@ function buildPdfPrintable(c){
 
     '<div style="margin-bottom:9px">' +
       '<div style="font-family:\'Rubik\',\'Heebo\',sans-serif;font-size:13.5px;font-weight:900;color:#161c45;margin-bottom:3px">נגנים נוספים</div>' +
-      '<div style="font-size:11.5px;line-height:1.5;color:#2a3160">במידה והזמר או המפיק ימצאו לנכון לשלב <b>נגן לייב נוסף</b> בהפקה — מעבר להקלטת הנגן הכלולה בחבילה — התשלום עבור עבודתו של אותו נגן ישולם על-ידי הזמר <b>ישירות לנגן</b>, ולא דרך המפיק.</div>' +
+      '<div style="font-size:11.5px;line-height:1.5;color:#2a3160">' + (c.musiciansSeparate ? 'התשלום עבור <b>כל הנגנים</b> בהפקה ישולם על-ידי האמן/ית <b>בנפרד</b>, ואינו כלול במחיר ההפקה.' : 'במידה והזמר או המפיק ימצאו לנכון לשלב <b>נגן לייב נוסף</b> בהפקה — מעבר להקלטת הנגן הכלולה בחבילה — התשלום עבור עבודתו של אותו נגן ישולם על-ידי הזמר <b>ישירות לנגן</b>, ולא דרך המפיק.') + '</div>' +
     '</div>' +
+    ((c.extraClauses || []).filter(Boolean).length ? '<div style="margin-bottom:9px"><div style="font-family:\'Rubik\',\'Heebo\',sans-serif;font-size:13.5px;font-weight:900;color:#161c45;margin-bottom:3px">סעיפים נוספים</div>' + c.extraClauses.filter(Boolean).map(function(t){ return '<div style="font-size:11.5px;line-height:1.5;color:#2a3160">' + escHtml(t) + '</div>'; }).join('') + '</div>' : '') +
+    (c.producerDetails ? '<div style="font-size:11px;color:#2a3160;margin-bottom:6px">המפיק: ' + escHtml(c.producerName || 'אליאור רביד') + ' · ' + escHtml(c.producerDetails) + '</div>' : '') +
 
     '<div style="margin-bottom:9px">' +
       '<div style="font-family:\'Rubik\',\'Heebo\',sans-serif;font-size:13.5px;font-weight:900;color:#161c45;margin-bottom:3px">מחיר</div>' +

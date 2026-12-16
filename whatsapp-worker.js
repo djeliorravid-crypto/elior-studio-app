@@ -1878,6 +1878,7 @@ const MCP_TOOLS = [
   { name: 'list_steps', description: "Elior's daily step count from Apple Health (synced by the Maestro iPhone app) between two dates (YYYY-MM-DD), with when each day was last updated.", inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
   { name: 'get_bank_balance', description: "Elior's latest Discount bank account balance (ILS) from the bank's daily SMS, with when it arrived, plus recent history.", inputSchema: { type: 'object', properties: { history_days: { type: 'number', description: 'how many days of history (default 14)' } } } },
   { name: 'issue_receipt', description: 'WRITE / OFFICIAL DOCUMENT: issue a Morning tax invoice-receipt (doc_type 320, amount includes VAT) or a plain receipt (400, for money received before 10.11.2026) for one payment (id from list_payments). Saves the document number and PDF link on the payment and marks it paid. Never issues twice for the same payment. Requires confirm: true — confirm the client, amount and description with Elior first.', inputSchema: { type: 'object', required: ['payment_id', 'confirm'], properties: { payment_id: { type: 'string' }, doc_type: { type: 'number', enum: [320, 400] }, description: { type: 'string' }, confirm: { type: 'boolean' } } } },
+  { name: 'add_contract', description: 'WRITE: create a production agreement (draft, not sent) for a production. Elior reviews, signs and sends it himself from the app (סיכומי הפקה). price is before VAT; payment_note empty leaves the payment split open.', inputSchema: { type: 'object', required: ['production_id', 'price'], properties: { production_id: { type: 'string' }, price: { type: 'number' }, vat_rate: { type: 'number', description: 'e.g. 18; 0 = no VAT line' }, client_name: { type: 'string' }, songs: { type: 'array', items: { type: 'string' } }, musicians_paid_separately: { type: 'boolean' }, extra_clauses: { type: 'array', items: { type: 'string' } }, producer_details: { type: 'string' }, payment_note: { type: 'string' } } } },
   { name: 'send_whatsapp', description: 'WRITE / OUTWARD: send a WhatsApp text from the studio number. Works only if the person wrote in the last 24h (WhatsApp rule).', inputSchema: { type: 'object', required: ['phone', 'text'], properties: { phone: { type: 'string', description: 'digits, e.g. 9725...' }, text: { type: 'string' } } } }
 ];
 // ids returned by the read tools so Claude can refer to items
@@ -1986,6 +1987,20 @@ async function mcpTool(name, a) {
     try { const mp = await dbGet('/studio_data/my_path.json'); const h = (mp && mp.health) || {};   // the fitness page's own copy
       Object.keys(h).forEach(d => { if (!all[d] && h[d] && h[d].steps) all[d] = { steps: h[d].steps }; }); } catch (_) {}
     return Object.keys(all).filter(d => inRange(d, a.from, a.to)).sort().map(d => ({ date: d, steps: all[d].steps, updated: all[d].at ? new Date(all[d].at).toISOString() : '' }));
+  }
+  if (name === 'add_contract') {
+    const prods = asList(await dbGet('/studio_data/productions.json')), pr = prods.find(x => x.id === a.production_id);
+    if (!pr) throw new Error('production not found'); if (!(Number(a.price) > 0)) throw new Error('need price > 0');
+    const client = String(a.client_name || pr.clientName || pr.client || pr.title || '').trim();
+    const songs = Array.isArray(a.songs) && a.songs.length ? a.songs : (pr.title && pr.title !== client ? [pr.title] : []);
+    return dbEditList('contracts', L => { const id = 'ctr_' + nid(); L.push({ id, createdAt: now, updatedAt: now, status: 'draft', productionId: pr.id,
+      producerName: 'אליאור רביד', producerSignature: null, producerSignedAt: null, signature: null,
+      clientName: client, songs, songTitle: songs.join(' · '), projectKind: songs.length > 1 ? 'multi' : 'single',
+      basePrice: Number(a.price), vatRate: Number(a.vat_rate) || 0, extras: [], discount: null,
+      payment: { plan: 'custom', note: String(a.payment_note || '') }, rightsMode: 'solo', splitShares: [],
+      musiciansSeparate: !!a.musicians_paid_separately, extraClauses: (a.extra_clauses || []).map(String).slice(0, 10),
+      producerDetails: String(a.producer_details || ''), via: 'claude', _u: now });
+      return { list: L, id }; }, 'add_contract');
   }
   if (name === 'list_tasks') {
     return asList(await dbGet('/studio_data/daily_tasks.json')).filter(t => !t.deleted && inRange(t.date, a.from, a.to) && (!a.open_only || !t.done))

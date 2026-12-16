@@ -1,5 +1,5 @@
 // Service Worker — אפליקציה אמיתית עם תמיכה offline
-const CACHE_NAME = 'elior-app-v276';
+const CACHE_NAME = 'elior-app-v277';
 const APP_SHELL = [
   '/elior-studio-app/',
   '/elior-studio-app/index.html',
