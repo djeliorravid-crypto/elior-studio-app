@@ -11,6 +11,7 @@ import Capacitor
 extension Notification.Name {
     static let epPushToken = Notification.Name("EPPushToken")
     static let epOpenURL = Notification.Name("EPOpenURL")
+    static let epPushError = Notification.Name("EPPushError")
 }
 
 @UIApplicationMain
@@ -42,7 +43,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         NotificationCenter.default.post(name: .epPushToken, object: hex)
     }
 
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        UserDefaults.standard.set("apns: " + error.localizedDescription, forKey: "ep_push_error")
+        NotificationCenter.default.post(name: .epPushError, object: nil)
+    }
 
     // show banners while the app is open too
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {

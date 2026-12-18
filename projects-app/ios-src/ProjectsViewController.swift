@@ -20,7 +20,8 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
     // and a tiny script tells the page up front that native push is available.
     override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
         let c = super.webViewConfiguration(for: instanceConfiguration)
-        c.userContentController.add(PushMessageProxy(owner: self), name: "push")
+        // reply-capable handler: postMessage(...) returns a promise with {ok, token, environment} or {ok:false, reason}
+        c.userContentController.addScriptMessageHandler(PushMessageProxy(owner: self), contentWorld: .page, name: "push")
         #if targetEnvironment(macCatalyst)
         let plat = "mac"
         #else
@@ -38,6 +39,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         MenuBarExtra.shared.install(vc: self)
         #endif
         NotificationCenter.default.addObserver(forName: .epPushToken, object: nil, queue: .main) { [weak self] _ in self?.registerPush() }
+        NotificationCenter.default.addObserver(forName: .epPushError, object: nil, queue: .main) { [weak self] _ in self?.pushFailed() }
         NotificationCenter.default.addObserver(forName: .epOpenURL, object: nil, queue: .main) { [weak self] _ in self?.openPendingURL() }
         pushTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in self?.openPendingURL() }
     }
@@ -46,25 +48,74 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
     // we ask permission, register with APNs, and hand the token back via window.studioNativePushToken(token, env).
     private var pushTimer: Timer?
     private var pushWanted = false
-    fileprivate func handlePushMessage(_ body: Any) {
-        guard let d = body as? [String: Any], (d["action"] as? String) == "register" else { return }
+    private var pushReplies: [([String: Any]) -> Void] = []
+    private var pushDeadline: Timer?
+    // Accepts {action:'register'} and also any string / {type|cmd|action: …register|enable|subscribe…}.
+    // ALWAYS answers: through the postMessage promise, window.studioNativePushToken / studioNativePushError,
+    // and a DOM event "studio-native-push" — so the page never waits on silence.
+    fileprivate func handlePushMessage(_ body: Any, reply: @escaping ([String: Any]) -> Void) {
+        var word = ""
+        if let s = body as? String { word = s }
+        else if let d = body as? [String: Any] { word = ((d["action"] ?? d["type"] ?? d["cmd"] ?? d["command"]) as? String) ?? "register" }
+        else { word = "register" }
+        let w = word.lowercased()
+        if w.contains("status") || w.contains("check") {
+            UNUserNotificationCenter.current().getNotificationSettings { st in
+                DispatchQueue.main.async { reply(["ok": true, "available": true, "permission": ProjectsViewController.permName(st.authorizationStatus), "token": UserDefaults.standard.string(forKey: "ep_push_token") ?? NSNull()]) }
+            }
+            return
+        }
+        if w.contains("settings") { DispatchQueue.main.async { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }; reply(["ok": true]); return }
         pushWanted = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-            guard granted else { return }
-            DispatchQueue.main.async {
-                UIApplication.shared.registerForRemoteNotifications()
-                self.registerPush()   // a token from an earlier launch can go straight away
+        pushReplies.append(reply)
+        UNUserNotificationCenter.current().getNotificationSettings { st in
+            if st.authorizationStatus == .denied { DispatchQueue.main.async { self.finishPush(error: "denied") }; return }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, err in
+                DispatchQueue.main.async {
+                    guard granted else { self.finishPush(error: err.map { "denied: " + $0.localizedDescription } ?? "denied"); return }
+                    UserDefaults.standard.removeObject(forKey: "ep_push_error")
+                    UIApplication.shared.registerForRemoteNotifications()
+                    self.pushDeadline?.invalidate()
+                    self.pushDeadline = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+                        self?.finishPush(error: UserDefaults.standard.string(forKey: "ep_push_error") ?? "no token from Apple (timeout)")
+                    }
+                    if UserDefaults.standard.string(forKey: "ep_push_token") != nil { self.registerPush() }   // token from an earlier launch
+                }
             }
         }
     }
-    private func registerPush() {
-        guard pushWanted, let wv = webView, let token = UserDefaults.standard.string(forKey: "ep_push_token") else { return }
+    private static func permName(_ s: UNAuthorizationStatus) -> String {
+        switch s { case .authorized: return "granted"; case .denied: return "denied"; case .provisional: return "provisional"; case .ephemeral: return "ephemeral"; default: return "default" }
+    }
+    private var pushEnv: String {
         #if DEBUG
-        let env = "sandbox"
+        return "sandbox"
         #else
-        let env = "production"
+        return "production"
         #endif
-        wv.evaluateJavaScript("window.studioNativePushToken && window.studioNativePushToken('\(token)','\(env)'); true", completionHandler: nil)
+    }
+    private func registerPush() {
+        guard pushWanted, let token = UserDefaults.standard.string(forKey: "ep_push_token") else { return }
+        pushDeadline?.invalidate()
+        let r: [String: Any] = ["ok": true, "token": token, "environment": pushEnv, "platform": ProjectsViewController.plat]
+        pushReplies.forEach { $0(r) }; pushReplies.removeAll()
+        webView?.evaluateJavaScript("window.studioNativePushToken && window.studioNativePushToken('\(token)','\(pushEnv)'); window.dispatchEvent(new CustomEvent('studio-native-push',{detail:{ok:true,token:'\(token)',environment:'\(pushEnv)'}})); true", completionHandler: nil)
+    }
+    fileprivate func pushFailed() { if !pushReplies.isEmpty { finishPush(error: UserDefaults.standard.string(forKey: "ep_push_error") ?? "failed") } }
+    private func finishPush(error: String) {
+        pushDeadline?.invalidate()
+        guard !pushReplies.isEmpty || pushWanted else { return }
+        let r: [String: Any] = ["ok": false, "reason": error]
+        pushReplies.forEach { $0(r) }; pushReplies.removeAll()
+        let e = error.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "")
+        webView?.evaluateJavaScript("window.studioNativePushError && window.studioNativePushError('\(e)'); window.dispatchEvent(new CustomEvent('studio-native-push',{detail:{ok:false,reason:'\(e)'}})); true", completionHandler: nil)
+    }
+    static var plat: String {
+        #if targetEnvironment(macCatalyst)
+        return "mac"
+        #else
+        return "ios"
+        #endif
     }
 
     // MARK: notification tap → open the song
@@ -73,7 +124,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         guard let host = wv.url?.host, !host.hasSuffix("github.io") else { return }   // wait until the platform page is up
         UserDefaults.standard.removeObject(forKey: "ep_pending_url")
         // only same-site paths or the platform's own hosts
-        let ok = u.hasPrefix("/") || u.contains("eliorprojects.com") || u.contains("up.railway.app")
+        let ok = u.hasPrefix("/") || u.contains("eliorprojects.com") || u.contains("eliorravid.com") || u.contains("up.railway.app")
         guard ok else { return }
         let esc = u.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "")
         wv.evaluateJavaScript("location.href = new URL('\(esc)', location.origin).href; true", completionHandler: nil)
@@ -237,10 +288,12 @@ final class MenuBarExtra: NSObject {
 
 
 // WKUserContentController keeps a strong reference to its handler — a small proxy avoids a retain cycle.
-final class PushMessageProxy: NSObject, WKScriptMessageHandler {
+final class PushMessageProxy: NSObject, WKScriptMessageHandlerWithReply {
     weak var owner: ProjectsViewController?
     init(owner: ProjectsViewController) { self.owner = owner }
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        owner?.handlePushMessage(message.body)
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let o = owner else { replyHandler(["ok": false, "reason": "not ready"], nil); return }
+        var done = false
+        o.handlePushMessage(message.body) { r in if !done { done = true; replyHandler(r, nil) } }
     }
 }

@@ -12,7 +12,10 @@
       "eliorprojects.com",
       "www.eliorprojects.com",
       "*.eliorprojects.com",
-      "djeliorravid-crypto.github.io"
+      "djeliorravid-crypto.github.io",
+      "eliorravid.com",
+      "www.eliorravid.com",
+      "*.eliorravid.com"
     ]
   },
   "ios": {
