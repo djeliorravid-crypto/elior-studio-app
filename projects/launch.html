@@ -1,0 +1,22 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Elior Projects</title>
+<style>html,body{margin:0;height:100%;background:#141a3c;color:#fff;font-family:-apple-system,system-ui,sans-serif}.c{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+.s{width:28px;height:28px;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:r .8s linear infinite}@keyframes r{to{transform:rotate(360deg)}}small{opacity:.6}</style></head>
+<body><div class="c"><div class="s"></div><small id="m">פותח את Elior Projects…</small></div>
+<script>
+// Picks the first platform address that answers (new domain first, Railway as fallback).
+// To move the app to another address: edit projects/target.json — no new app build needed.
+(async function () {
+  var fallback = ['https://web-production-2d92fb95.up.railway.app/studio'], urls = fallback;
+  try { var j = await fetch('target.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }); if (j && j.urls && j.urls.length) urls = j.urls.concat(fallback); } catch (e) {}
+  for (var i = 0; i < urls.length; i++) {
+    var u = urls[i];
+    try {
+      var ctl = new AbortController(); var t = setTimeout(function () { ctl.abort(); }, 4000);
+      await fetch(new URL(u).origin + '/', { mode: 'no-cors', cache: 'no-store', signal: ctl.signal }); clearTimeout(t);
+      location.replace(u); return;
+    } catch (e) {}
+  }
+  document.getElementById('m').textContent = 'אין חיבור כרגע — נסו שוב בעוד רגע';
+  setTimeout(function () { location.reload(); }, 5000);
+})();
+</script></body></html>

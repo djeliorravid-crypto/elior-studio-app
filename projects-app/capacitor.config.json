@@ -1,0 +1,24 @@
+{
+  "appId": "com.ravidstudio.projects",
+  "appName": "Elior Projects",
+  "webDir": "www",
+  "server": {
+    "url": "https://djeliorravid-crypto.github.io/elior-studio-app/projects/launch.html",
+    "iosScheme": "https",
+    "cleartext": false,
+    "allowNavigation": [
+      "web-production-2d92fb95.up.railway.app",
+      "*.up.railway.app",
+      "eliorprojects.com",
+      "www.eliorprojects.com",
+      "*.eliorprojects.com",
+      "djeliorravid-crypto.github.io"
+    ]
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#141a3c",
+    "allowsLinkPreview": false,
+    "scrollEnabled": true
+  }
+}
