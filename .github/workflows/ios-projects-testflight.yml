@@ -144,7 +144,7 @@ jobs:
     needs: build
     if: always()
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       BUNDLE_ID: "com.ravidstudio.projects"
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
@@ -246,23 +246,22 @@ jobs:
           set -o pipefail
           cd ios/App
           agvtool new-version -all "$(date +%s)"
+          KC=$(security default-keychain -d user | tr -d '" ')
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KC" > /dev/null 2>&1 || true
           xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath "$RUNNER_TEMP/mac.xcarchive" archive 2>&1 | grep -E "error:|warning: .*(sign|profile)|\*\* " | head -n 40
-      - name: Export .pkg
+      - name: Package .pkg
+        timeout-minutes: 15
         run: |
           set -o pipefail
-          cat > "$RUNNER_TEMP/export.plist" <<EOP
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>method</key><string>app-store-connect</string>
-            <key>teamID</key><string>${TEAM_ID}</string>
-            <key>signingStyle</key><string>manual</string>
-            <key>signingCertificate</key><string>Apple Distribution</string>
-            <key>installerSigningCertificate</key><string>3rd Party Mac Developer Installer</string>
-            <key>provisioningProfiles</key><dict><key>${BUNDLE_ID}</key><string>${PROFILE_NAME}</string></dict>
-          </dict></plist>
-          EOP
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/mac.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/mac-export" 2>&1 | tail -n 30
+          # let codesign/productbuild use the keys without a (headless) keychain prompt
+          KC=$(security default-keychain -d user | tr -d '" ')
+          security set-key-partition-list -S apple-tool:,apple:,codesign:,productbuild: -s -k "" "$KC" > /dev/null 2>&1 || true
+          APP=$(ls -d "$RUNNER_TEMP"/mac.xcarchive/Products/Applications/*.app | head -1)
+          echo "app found: $([ -d "$APP" ] && echo yes || echo no)"
+          INST=$(security find-identity -v "$KC" | grep -o '"3rd Party Mac Developer Installer[^"]*"\|"Mac Installer Distribution[^"]*"' | head -1 | tr -d '"')
+          echo "installer identity found: $([ -n "$INST" ] && echo yes || echo no)"
+          mkdir -p "$RUNNER_TEMP/mac-export"
+          productbuild --component "$APP" /Applications --sign "$INST" --keychain "$KC" "$RUNNER_TEMP/mac-export/ElioProjects.pkg" 2>&1 | tail -n 10
           ls -la "$RUNNER_TEMP/mac-export"
       - name: Upload Mac build to TestFlight
         run: |
