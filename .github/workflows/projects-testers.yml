@@ -53,6 +53,13 @@ jobs:
           # (re)send the TestFlight invitation to the tester(s) in this group
           for m in members:
               r = requests.post(B + '/betaTesterInvitations', headers=H, json={'data': {'type': 'betaTesterInvitations', 'relationships': {'app': {'data': {'type': 'apps', 'id': app}}, 'betaTester': {'data': {'type': 'betaTesters', 'id': m['id']}}}}}); print('invite sent', r.status_code)
+          s, bl2 = g('/builds', params={'filter[app]': app, 'limit': 8, 'sort': '-uploadedDate', 'include': 'buildBetaDetail,preReleaseVersion'})
+          inc = {(i['type'], i['id']): i['attributes'] for i in (bl2 or {}).get('included', [])}
+          for b in (bl2 or {}).get('data', []):
+              rel = b.get('relationships', {}); bd = (rel.get('buildBetaDetail', {}).get('data') or {}); pv = (rel.get('preReleaseVersion', {}).get('data') or {})
+              print('BUILD', b['attributes'].get('version'), (b['attributes'].get('uploadedDate') or '')[:16], b['attributes'].get('processingState'),
+                    'platform', inc.get(('preReleaseVersions', pv.get('id')), {}).get('platform'), 'internal', inc.get(('buildBetaDetails', bd.get('id')), {}).get('internalBuildState'),
+                    'expired', b['attributes'].get('expired'))
           for b in bl.get('data', []):
               print('build', b['attributes'].get('version'), b['attributes'].get('processingState'))
               r = requests.post(B + '/betaGroups/%s/relationships/builds' % gid, headers=H, json={'data': [{'type': 'builds', 'id': b['id']}]}); print('attach build', r.status_code)
