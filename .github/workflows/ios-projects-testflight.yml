@@ -196,7 +196,8 @@ jobs:
           app-store-connect fetch-signing-files "$BUNDLE_ID" --platform IOS --type MAC_CATALYST_APP_STORE --strict-match-identifier --create --certificate-key=@file:/tmp/k.pem 2>&1 | tail -n 15
           app-store-connect certificates create --type MAC_INSTALLER_DISTRIBUTION --certificate-key=@file:/tmp/k.pem --save 2>&1 | tail -n 5
           keychain add-certificates
-          PROF=$(ls -t ~/Library/MobileDevice/Provisioning\ Profiles/*.provisionprofile ~/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision 2>/dev/null | head -1)
+          PROF=$(ls -t ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/MAC_CATALYST_APP_STORE_* ~/Library/MobileDevice/Provisioning\ Profiles/* 2>/dev/null | head -1)
+          echo "profile file found: $([ -n "$PROF" ] && echo yes || echo no)"
           security cms -D -i "$PROF" > /tmp/prof.plist
           echo "PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /tmp/prof.plist)" >> $GITHUB_ENV
           echo "TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /tmp/prof.plist)" >> $GITHUB_ENV
