@@ -41,7 +41,18 @@ jobs:
           s, bt = g('/betaGroups/%s/betaTesters' % gid, params={'limit': 50}); members = bt.get('data', [])
           others = [m for m in members if (m['attributes'].get('email') or '').lower() != (email or '').lower()]
           print('members now', len(members), 'others', len(others))
-          s, bl = g('/builds', params={'filter[app]': app, 'limit': 5, 'sort': '-uploadedDate'})
+          for m in members: print('tester state', m['attributes'].get('state'), 'invite', m['attributes'].get('inviteType'))
+          s, gb = g('/betaGroups/%s/builds' % gid); print('builds in group', len((gb or {}).get('data', [])), 'allBuilds', grp['attributes'].get('hasAccessToAllBuilds') if 'attributes' in grp else '?')
+          s, bl = g('/builds', params={'filter[app]': app, 'limit': 5, 'sort': '-uploadedDate', 'include': 'buildBetaDetail'})
+          for inc in (bl or {}).get('included', []):
+              if inc['type'] == 'buildBetaDetails': print('internal state', inc['attributes'].get('internalBuildState'), 'external', inc['attributes'].get('externalBuildState'))
+          for b in (bl or {}).get('data', []):
+              print('usesNonExemptEncryption', b['attributes'].get('usesNonExemptEncryption'), 'expired', b['attributes'].get('expired'))
+              if b['attributes'].get('usesNonExemptEncryption') is None:
+                  r = requests.patch(B + '/builds/' + b['id'], headers=H, json={'data': {'type': 'builds', 'id': b['id'], 'attributes': {'usesNonExemptEncryption': False}}}); print('set compliance', r.status_code)
+          # (re)send the TestFlight invitation to the tester(s) in this group
+          for m in members:
+              r = requests.post(B + '/betaTesterInvitations', headers=H, json={'data': {'type': 'betaTesterInvitations', 'relationships': {'app': {'data': {'type': 'apps', 'id': app}}, 'betaTester': {'data': {'type': 'betaTesters', 'id': m['id']}}}}}); print('invite sent', r.status_code)
           for b in bl.get('data', []):
               print('build', b['attributes'].get('version'), b['attributes'].get('processingState'))
               r = requests.post(B + '/betaGroups/%s/relationships/builds' % gid, headers=H, json={'data': [{'type': 'builds', 'id': b['id']}]}); print('attach build', r.status_code)
