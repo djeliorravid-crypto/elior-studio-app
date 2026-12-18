@@ -19,3 +19,12 @@ t.build_configurations.each do |c|
 end
 proj.save
 puts 'catalyst settings applied'
+
+# CocoaPods build (Capacitor from source): let every pod target build for Mac Catalyst too
+pods = 'ios/App/Pods/Pods.xcodeproj'
+if File.exist?(pods)
+  pp = Xcodeproj::Project.open(pods)
+  pp.targets.each { |tg| tg.build_configurations.each { |c| c.build_settings['SUPPORTS_MACCATALYST'] = 'YES'; c.build_settings['CODE_SIGNING_ALLOWED'] = 'NO' } }
+  pp.save
+  puts 'pods: catalyst enabled'
+end

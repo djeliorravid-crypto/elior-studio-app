@@ -159,7 +159,8 @@ jobs:
       - name: Capacitor project (same as the iPhone build)
         run: |
           npm install --no-audit --no-fund
-          npx cap add ios
+          # The prebuilt Capacitor package (SPM) has no Mac Catalyst slice — build it from source via CocoaPods
+          npx cap add ios --packagemanager CocoaPods
           cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift
           P=ios/App/App/Info.plist
           pb() { /usr/libexec/PlistBuddy -c "$1" "$P" 2>/dev/null || true; }
@@ -215,7 +216,7 @@ jobs:
           set -o pipefail
           cd ios/App
           agvtool new-version -all "$(date +%s)"
-          xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath "$RUNNER_TEMP/mac.xcarchive" archive 2>&1 | tail -n 40
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath "$RUNNER_TEMP/mac.xcarchive" archive 2>&1 | grep -E "error:|warning: .*(sign|profile)|\*\* " | head -n 40
       - name: Export .pkg
         run: |
           set -o pipefail
