@@ -18,6 +18,9 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         // WebKit recreates its content view lazily; keep our interaction in charge.
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.installDrop() }
         installDrop()
+        #if targetEnvironment(macCatalyst)
+        MenuBarExtra.shared.install(vc: self)
+        #endif
     }
 
     private func installDrop() {
@@ -98,3 +101,80 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         step(0)
     }
 }
+
+
+#if targetEnvironment(macCatalyst)
+// ── Mac menu-bar icon (Mac Catalyst build only) ─────────────────────────
+// A sound-wave icon by the clock with: אמן חדש · שיר חדש · אלבום חדש · פתיחת Elior Projects.
+// Catalyst can't import AppKit, so NSStatusBar / NSMenu are driven through the
+// Objective-C runtime. Each item brings the app forward and asks the page to
+// open the matching "new" form: window.studioNew(kind) if the page has it,
+// otherwise /studio?new=<kind>.
+final class MenuBarExtra: NSObject {
+    static let shared = MenuBarExtra()
+    weak var vc: ProjectsViewController?
+    private var statusItem: NSObject?
+    private var menu: NSObject?
+
+    func install(vc: ProjectsViewController) {
+        self.vc = vc
+        guard statusItem == nil,
+              let barCls = NSClassFromString("NSStatusBar") as? NSObject.Type,
+              let bar = barCls.perform(NSSelectorFromString("systemStatusBar"))?.takeUnretainedValue() as? NSObject else { return }
+        let lenSel = NSSelectorFromString("statusItemWithLength:")
+        typealias StatusItemFn = @convention(c) (AnyObject, Selector, CGFloat) -> Unmanaged<AnyObject>
+        let makeItem = unsafeBitCast(bar.method(for: lenSel), to: StatusItemFn.self)
+        guard let item = makeItem(bar, lenSel, -1).takeUnretainedValue() as? NSObject else { return }
+        statusItem = item
+        if let button = item.value(forKey: "button") as? NSObject {
+            if let imgCls = NSClassFromString("NSImage") as? NSObject.Type,
+               let img = imgCls.perform(NSSelectorFromString("imageWithSystemSymbolName:accessibilityDescription:"), with: "waveform", with: "Elior Projects")?.takeUnretainedValue() as? NSObject {
+                img.setValue(true, forKey: "template")
+                button.setValue(img, forKey: "image")
+            } else {
+                button.setValue("EP", forKey: "title")
+            }
+        }
+        guard let menuCls = NSClassFromString("NSMenu") as? NSObject.Type,
+              let itemCls = NSClassFromString("NSMenuItem") as? NSObject.Type else { return }
+        let m = menuCls.init()
+        let entries: [(String, String)] = [("אמן חדש", "newArtist:"), ("שיר חדש", "newSong:"), ("אלבום חדש", "newAlbum:"), ("-", ""), ("פתיחת Elior Projects", "openApp:")]
+        typealias SetActionFn = @convention(c) (AnyObject, Selector, Selector) -> Void
+        for (title, action) in entries {
+            let mi: NSObject
+            if title == "-" {
+                guard let sep = itemCls.perform(NSSelectorFromString("separatorItem"))?.takeUnretainedValue() as? NSObject else { continue }
+                mi = sep
+            } else {
+                mi = itemCls.init()
+                mi.setValue(title, forKey: "title")
+                let setAction = NSSelectorFromString("setAction:")
+                unsafeBitCast(mi.method(for: setAction), to: SetActionFn.self)(mi, setAction, NSSelectorFromString(action))
+                mi.setValue(self, forKey: "target")
+            }
+            _ = m.perform(NSSelectorFromString("addItem:"), with: mi)
+        }
+        menu = m
+        item.setValue(m, forKey: "menu")
+    }
+
+    @objc func newArtist(_ sender: Any?) { go("artist") }
+    @objc func newSong(_ sender: Any?) { go("song") }
+    @objc func newAlbum(_ sender: Any?) { go("album") }
+    @objc func openApp(_ sender: Any?) { activate() }
+
+    private func activate() {
+        guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject else { return }
+        let sel = NSSelectorFromString("activateIgnoringOtherApps:")
+        typealias ActivateFn = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(app.method(for: sel), to: ActivateFn.self)(app, sel, true)
+    }
+
+    private func go(_ kind: String) {
+        activate()
+        let js = "(function(k){if(window.studioNew){window.studioNew(k);}else{location.href=location.origin+'/studio?new='+k;}})('\(kind)');true"
+        vc?.webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+}
+#endif
