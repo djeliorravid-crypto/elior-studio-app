@@ -253,15 +253,31 @@ jobs:
         timeout-minutes: 15
         run: |
           set -o pipefail
-          # let codesign/productbuild use the keys without a (headless) keychain prompt
-          KC=$(security default-keychain -d user | tr -d '" ')
-          security set-key-partition-list -S apple-tool:,apple:,codesign:,productbuild: -s -k "" "$KC" > /dev/null 2>&1 || true
+          pip install --quiet pyjwt cryptography requests
+          # the installer certificate (its private key is /tmp/k.pem from the signing step)
+          python - <<'PY'
+          import os, time, jwt, requests, base64
+          tok = jwt.encode({'iss': os.environ['APP_STORE_CONNECT_ISSUER_ID'], 'iat': int(time.time()), 'exp': int(time.time()) + 900, 'aud': 'appstoreconnect-v1'}, os.environ['APP_STORE_CONNECT_PRIVATE_KEY'], algorithm='ES256', headers={'kid': os.environ['APP_STORE_CONNECT_KEY_IDENTIFIER'], 'typ': 'JWT'})
+          r = requests.get('https://api.appstoreconnect.apple.com/v1/certificates', headers={'Authorization': 'Bearer ' + tok}, params={'filter[certificateType]': 'MAC_INSTALLER_DISTRIBUTION', 'limit': 5}).json()
+          c = sorted(r.get('data', []), key=lambda x: x['attributes'].get('expirationDate') or '')[-1]
+          open('/tmp/inst.cer', 'wb').write(base64.b64decode(c['attributes']['certificateContent']))
+          open(os.environ['GITHUB_ENV'], 'a').write('INST_NAME=%s\n' % c['attributes']['name'])
+          print('installer certificate fetched')
+          PY
+          # a keychain just for packaging, with access granted up front (no headless prompt)
+          KC="$RUNNER_TEMP/pkg.keychain-db"; PW=pkgpass
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          security import /tmp/k.pem -k "$KC" -t priv -f openssl -T /usr/bin/productbuild -T /usr/bin/productsign -A > /dev/null
+          security import /tmp/inst.cer -k "$KC" -f x509 > /dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PW" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          IDN=$(security find-identity -v "$KC" | grep -o '"[^"]*Installer[^"]*"' | head -1 | tr -d '"')
+          echo "installer identity in packaging keychain: $([ -n "$IDN" ] && echo yes || echo no)"
           APP=$(ls -d "$RUNNER_TEMP"/mac.xcarchive/Products/Applications/*.app | head -1)
-          echo "app found: $([ -d "$APP" ] && echo yes || echo no)"
-          INST=$(security find-identity -v "$KC" | grep -o '"3rd Party Mac Developer Installer[^"]*"\|"Mac Installer Distribution[^"]*"' | head -1 | tr -d '"')
-          echo "installer identity found: $([ -n "$INST" ] && echo yes || echo no)"
           mkdir -p "$RUNNER_TEMP/mac-export"
-          productbuild --component "$APP" /Applications --sign "$INST" --keychain "$KC" "$RUNNER_TEMP/mac-export/ElioProjects.pkg" 2>&1 | tail -n 10
+          productbuild --component "$APP" /Applications --sign "$IDN" --keychain "$KC" "$RUNNER_TEMP/mac-export/EliorProjects.pkg" 2>&1 | tail -n 10
           ls -la "$RUNNER_TEMP/mac-export"
       - name: Upload Mac build to TestFlight
         run: |
