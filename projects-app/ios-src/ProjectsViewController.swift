@@ -15,6 +15,21 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
     private var dropInteraction: UIDropInteraction?
     private var timer: Timer?
 
+    // The push bridge must exist BEFORE the first page loads, or the page never sees it and hides its
+    // "enable notifications" button. Installing it in the web view's configuration guarantees that,
+    // and a tiny script tells the page up front that native push is available.
+    override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let c = super.webViewConfiguration(for: instanceConfiguration)
+        c.userContentController.add(PushMessageProxy(owner: self), name: "push")
+        #if targetEnvironment(macCatalyst)
+        let plat = "mac"
+        #else
+        let plat = "ios"
+        #endif
+        c.userContentController.addUserScript(WKUserScript(source: "window.studioNativePush={available:true,platform:'\(plat)'};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        return c
+    }
+
     override open func capacitorDidLoad() {
         // WebKit recreates its content view lazily; keep our interaction in charge.
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.installDrop() }
@@ -22,7 +37,6 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         #if targetEnvironment(macCatalyst)
         MenuBarExtra.shared.install(vc: self)
         #endif
-        installPushBridge()
         NotificationCenter.default.addObserver(forName: .epPushToken, object: nil, queue: .main) { [weak self] _ in self?.registerPush() }
         NotificationCenter.default.addObserver(forName: .epOpenURL, object: nil, queue: .main) { [weak self] _ in self?.openPendingURL() }
         pushTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in self?.openPendingURL() }
@@ -32,11 +46,6 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
     // we ask permission, register with APNs, and hand the token back via window.studioNativePushToken(token, env).
     private var pushTimer: Timer?
     private var pushWanted = false
-    private func installPushBridge() {
-        guard let ucc = webView?.configuration.userContentController else { return }
-        ucc.removeScriptMessageHandler(forName: "push")
-        ucc.add(PushMessageProxy(owner: self), name: "push")
-    }
     fileprivate func handlePushMessage(_ body: Any) {
         guard let d = body as? [String: Any], (d["action"] as? String) == "register" else { return }
         pushWanted = true

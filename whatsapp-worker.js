@@ -347,6 +347,10 @@ export default {
     // signature is saved. Public, so it trusts nothing it's told: it reads
     // the contract from the database, checks it really was signed in the
     // last 30 minutes, and sends ONE push (marked so it never repeats). ──
+    // ── /relay/push — the song platform (Elior Projects) sends its app notifications through this
+    // server, which already holds the APNs key; the key never leaves here. Every request must be
+    // signed (Ed25519) by the platform's private key; only the matching public key is stored here.
+    if (url.pathname === '/relay/push' && request.method === 'POST') return relayPush(request, env);
     if (url.pathname === '/contract-signed') {
       let b = null;
       try { b = await request.json(); } catch (_) { return json({ error: 'bad json' }, 400); }
@@ -2185,4 +2189,54 @@ async function mcpHandle(request, env, url) {
   if (Array.isArray(body)) { const out = (await Promise.all(body.map(one))).filter(Boolean); return out.length ? new Response(JSON.stringify(out), { headers: H }) : new Response(null, { status: 202, headers: CORS }); }
   const r = await one(body);
   return r ? new Response(JSON.stringify(r), { headers: H }) : new Response(null, { status: 202, headers: CORS });
+}
+
+
+// ════════════════════════════════════════════════════════════════
+// /relay/push — Elior Projects notifications (topic com.ravidstudio.projects, production APNs)
+//   POST, header X-Relay-Signature: base64( Ed25519 signature over the exact raw body bytes )
+//   body {tokens:[hex…] (1–20), title, body, url, ts (ms since epoch, within 5 minutes)}
+//   → {ok, sent, results:[{token:'…last8', status, reason}], invalid:[full tokens Apple rejected for good]}
+// The public key: RELAY_PUBKEY (worker secret/var) or the constant below — base64 of the 32-byte raw key
+// or of the SPKI DER. Until one is set the endpoint answers 503.
+// ════════════════════════════════════════════════════════════════
+const RELAY_PUBKEY_B64 = '';
+const PROJECTS_TOPIC = 'com.ravidstudio.projects';
+async function relayPush(request, env) {
+  const raw = new Uint8Array(await request.arrayBuffer());
+  const pub = String((env && env.RELAY_PUBKEY) || RELAY_PUBKEY_B64 || '').trim();
+  if (!pub) return json({ error: 'relay not configured' }, 503);
+  const sigB64 = String(request.headers.get('X-Relay-Signature') || '').trim();
+  if (!sigB64) return json({ error: 'unsigned' }, 401);
+  const b64 = x => Uint8Array.from(atob(x.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  let ok = false;
+  try {
+    const kb = b64(pub);
+    const key = kb.length === 32
+      ? await crypto.subtle.importKey('raw', kb, { name: 'Ed25519' }, false, ['verify'])
+      : await crypto.subtle.importKey('spki', kb, { name: 'Ed25519' }, false, ['verify']);
+    ok = await crypto.subtle.verify({ name: 'Ed25519' }, key, b64(sigB64), raw);
+  } catch (_) { ok = false; }
+  if (!ok) return json({ error: 'bad signature' }, 401);
+  let b; try { b = JSON.parse(new TextDecoder().decode(raw)); } catch (_) { return json({ error: 'bad json' }, 400); }
+  const ts = Number(b.ts) || 0;
+  if (!ts || Math.abs(Date.now() - ts) > 5 * 60e3) return json({ error: 'stale' }, 401);
+  const tokens = (Array.isArray(b.tokens) ? b.tokens : []).map(t => String(t || '').replace(/[^0-9a-fA-F]/g, '')).filter(t => t.length >= 32);
+  if (!tokens.length || tokens.length > 20) return json({ error: 'need 1–20 tokens' }, 400);
+  if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return json({ error: 'apns not configured' }, 503);
+  const payload = JSON.stringify({ aps: { alert: { title: String(b.title || '').slice(0, 120), body: String(b.body || '').slice(0, 400) }, sound: 'default' }, url: String(b.url || '').slice(0, 500) });
+  const jwt = await apnsJwt(env);
+  const results = [], invalid = [];
+  for (const t of tokens) {
+    let status = 0, reason = '';
+    try {
+      const r = await fetch('https://api.push.apple.com/3/device/' + t, { method: 'POST',
+        headers: { authorization: 'bearer ' + jwt, 'apns-topic': PROJECTS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10' }, body: payload });
+      status = r.status; if (!r.ok) { const j = await r.json().catch(() => ({})); reason = j.reason || ''; }
+    } catch (e) { reason = 'network'; }
+    if (/BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(reason)) invalid.push(t);
+    results.push({ token: '…' + t.slice(-8), status, reason });
+  }
+  await diag(env, 'relay-push', { n: tokens.length, sent: results.filter(r => r.status === 200).length, invalid: invalid.length }).catch(() => {});
+  return json({ ok: true, sent: results.filter(r => r.status === 200).length, results, invalid });
 }
