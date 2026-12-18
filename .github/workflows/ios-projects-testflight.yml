@@ -194,6 +194,11 @@ jobs:
           for CID in $IDS; do app-store-connect certificates delete "$CID" --yes > /dev/null 2>&1 || true; done
           openssl genrsa -out /tmp/k.pem 2048
           app-store-connect fetch-signing-files "$BUNDLE_ID" --platform IOS --type MAC_CATALYST_APP_STORE --strict-match-identifier --create --certificate-key=@file:/tmp/k.pem 2>&1 | tail -n 15
+          # Apple allows one Mac Installer certificate: remove the old one (its key wasn't kept), then make a fresh one
+          app-store-connect certificates list --type MAC_INSTALLER_DISTRIBUTION --json > /tmp/inst.json 2>/dev/null || echo '[]' > /tmp/inst.json
+          for CID in $(python -c "import json;d=json.load(open('/tmp/inst.json'));d=d.get('data',d) if isinstance(d,dict) else d;print(' '.join(c['id'] for c in d if isinstance(c,dict) and c.get('id')))"); do
+            app-store-connect certificates delete "$CID" --ignore-not-found > /dev/null 2>&1 && echo "old installer certificate removed" || echo "could not remove an installer certificate"
+          done
           app-store-connect certificates create --type MAC_INSTALLER_DISTRIBUTION --certificate-key=@file:/tmp/k.pem --save 2>&1 | tail -n 5
           # both certificates share one private key, so the second import says "already exists" — that's fine
           keychain add-certificates || true
