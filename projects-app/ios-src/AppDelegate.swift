@@ -1,12 +1,20 @@
-// Elior Projects — app delegate. Plain Capacitor delegate + an audio session
-// set to .playback so songs keep playing in the background and show on the
-// lock screen (with UIBackgroundModes=audio in Info.plist).
+// Elior Projects — app delegate.
+//  • Audio session .playback → songs keep playing in the background / lock screen.
+//  • Push notifications (APNs): asks once, gets the device token, and hands it to the
+//    view controller, which registers it with the platform from inside the signed-in page.
+//  • Tapping a notification opens the URL it carries (a /studio link) in the app.
 import UIKit
 import AVFoundation
+import UserNotifications
 import Capacitor
 
+extension Notification.Name {
+    static let epPushToken = Notification.Name("EPPushToken")
+    static let epOpenURL = Notification.Name("EPOpenURL")
+}
+
 @UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
@@ -15,7 +23,38 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {}
         application.beginReceivingRemoteControlEvents()
+
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            if granted { DispatchQueue.main.async { application.registerForRemoteNotifications() } }
+        }
+        // cold launch from a notification tap
+        if let info = launchOptions?[.remoteNotification] as? [AnyHashable: Any], let u = info["url"] as? String {
+            UserDefaults.standard.set(u, forKey: "ep_pending_url")
+        }
         return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(hex, forKey: "ep_push_token")
+        NotificationCenter.default.post(name: .epPushToken, object: hex)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+
+    // show banners while the app is open too
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let u = response.notification.request.content.userInfo["url"] as? String {
+            UserDefaults.standard.set(u, forKey: "ep_pending_url")
+            NotificationCenter.default.post(name: .epOpenURL, object: u)
+        }
+        completionHandler()
     }
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {

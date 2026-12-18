@@ -21,6 +21,40 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         #if targetEnvironment(macCatalyst)
         MenuBarExtra.shared.install(vc: self)
         #endif
+        NotificationCenter.default.addObserver(forName: .epPushToken, object: nil, queue: .main) { [weak self] _ in self?.pushRegistered = false; self?.registerPush() }
+        NotificationCenter.default.addObserver(forName: .epOpenURL, object: nil, queue: .main) { [weak self] _ in self?.openPendingURL() }
+        // the page must be the signed-in platform page for the cookie to go along — keep trying quietly
+        pushTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in self?.registerPush(); self?.openPendingURL() }
+    }
+
+    // MARK: push token → platform (POST /api/studio/push/apns, with the studio session cookie)
+    private var pushTimer: Timer?
+    private var pushRegistered = false
+    private func registerPush() {
+        guard !pushRegistered, let wv = webView, let token = UserDefaults.standard.string(forKey: "ep_push_token") else { return }
+        guard let host = wv.url?.host, !host.hasSuffix("github.io") else { return }
+        #if targetEnvironment(macCatalyst)
+        let platform = "mac"
+        #else
+        let platform = "ios"
+        #endif
+        let body = "{\"token\":\"\(token)\",\"platform\":\"\(platform)\",\"bundle\":\"com.ravidstudio.projects\",\"env\":\"production\"}"
+        let js = "const r = await fetch('/api/studio/push/apns', {method:'POST', credentials:'include', headers:{'Content-Type':'application/json'}, body: b}); return r.status;"
+        wv.callAsyncJavaScript(js, arguments: ["b": body], in: nil, in: .page) { [weak self] result in
+            if case .success(let v) = result, let code = v as? Int, (200..<300).contains(code) { self?.pushRegistered = true }
+        }
+    }
+
+    // MARK: notification tap → open the song
+    private func openPendingURL() {
+        guard let wv = webView, let u = UserDefaults.standard.string(forKey: "ep_pending_url") else { return }
+        guard let host = wv.url?.host, !host.hasSuffix("github.io") else { return }   // wait until the platform page is up
+        UserDefaults.standard.removeObject(forKey: "ep_pending_url")
+        // only same-site paths or the platform's own hosts
+        let ok = u.hasPrefix("/") || u.contains("eliorprojects.com") || u.contains("up.railway.app")
+        guard ok else { return }
+        let esc = u.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "")
+        wv.evaluateJavaScript("location.href = new URL('\(esc)', location.origin).href; true", completionHandler: nil)
     }
 
     private func installDrop() {

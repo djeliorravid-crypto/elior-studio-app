@@ -84,6 +84,21 @@ jobs:
         run: |
           app-store-connect bundle-ids create "$BUNDLE_ID" --name "Elior Projects" --platform IOS > /tmp/bid.log 2>&1 && echo "::notice::bundle id registered" || echo "::notice::bundle id: $(tail -n 1 /tmp/bid.log | cut -c1-160)"
 
+      - name: Push Notifications capability on the App ID
+        run: |
+          pip install --quiet pyjwt cryptography requests
+          python - <<'PY'
+          import os, time, jwt, requests
+          tok = jwt.encode({'iss': os.environ['APP_STORE_CONNECT_ISSUER_ID'], 'iat': int(time.time()), 'exp': int(time.time()) + 900, 'aud': 'appstoreconnect-v1'}, os.environ['APP_STORE_CONNECT_PRIVATE_KEY'], algorithm='ES256', headers={'kid': os.environ['APP_STORE_CONNECT_KEY_IDENTIFIER'], 'typ': 'JWT'})
+          H = {'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json'}; B = 'https://api.appstoreconnect.apple.com/v1'
+          b = requests.get(B + '/bundleIds', headers=H, params={'filter[identifier]': os.environ['BUNDLE_ID']}).json()['data']
+          bid = next(x['id'] for x in b if x['attributes']['identifier'] == os.environ['BUNDLE_ID'])
+          caps = requests.get(B + '/bundleIds/%s/bundleIdCapabilities' % bid, headers=H).json().get('data', [])
+          if any(c['attributes'].get('capabilityType') == 'PUSH_NOTIFICATIONS' for c in caps): print('push capability: already on')
+          else:
+              r = requests.post(B + '/bundleIdCapabilities', headers=H, json={'data': {'type': 'bundleIdCapabilities', 'attributes': {'capabilityType': 'PUSH_NOTIFICATIONS'}, 'relationships': {'bundleId': {'data': {'type': 'bundleIds', 'id': bid}}}}})
+              print('push capability: enabled' if r.status_code < 300 else 'push capability: %s %s' % (r.status_code, r.text[:200]))
+          PY
       - name: Keychain + fresh distribution cert
         run: |
           keychain initialize
@@ -176,6 +191,21 @@ jobs:
           printf '%s' '{"images":[{"filename":"AppIcon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$I/Contents.json"
           npx cap sync ios
           ruby ios-src/install-vc.rb
+      - name: Push Notifications capability on the App ID
+        run: |
+          pip install --quiet pyjwt cryptography requests
+          python - <<'PY'
+          import os, time, jwt, requests
+          tok = jwt.encode({'iss': os.environ['APP_STORE_CONNECT_ISSUER_ID'], 'iat': int(time.time()), 'exp': int(time.time()) + 900, 'aud': 'appstoreconnect-v1'}, os.environ['APP_STORE_CONNECT_PRIVATE_KEY'], algorithm='ES256', headers={'kid': os.environ['APP_STORE_CONNECT_KEY_IDENTIFIER'], 'typ': 'JWT'})
+          H = {'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json'}; B = 'https://api.appstoreconnect.apple.com/v1'
+          b = requests.get(B + '/bundleIds', headers=H, params={'filter[identifier]': os.environ['BUNDLE_ID']}).json()['data']
+          bid = next(x['id'] for x in b if x['attributes']['identifier'] == os.environ['BUNDLE_ID'])
+          caps = requests.get(B + '/bundleIds/%s/bundleIdCapabilities' % bid, headers=H).json().get('data', [])
+          if any(c['attributes'].get('capabilityType') == 'PUSH_NOTIFICATIONS' for c in caps): print('push capability: already on')
+          else:
+              r = requests.post(B + '/bundleIdCapabilities', headers=H, json={'data': {'type': 'bundleIdCapabilities', 'attributes': {'capabilityType': 'PUSH_NOTIFICATIONS'}, 'relationships': {'bundleId': {'data': {'type': 'bundleIds', 'id': bid}}}}})
+              print('push capability: enabled' if r.status_code < 300 else 'push capability: %s %s' % (r.status_code, r.text[:200]))
+          PY
       - name: Mac signing (Catalyst App Store profile + installer certificate)
         run: |
           set -o pipefail
