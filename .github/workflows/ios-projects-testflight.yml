@@ -72,6 +72,14 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync ios
 
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+      - name: Native file drop (Mac) — view controller
+        run: |
+          gem list -i xcodeproj || gem install xcodeproj --no-document
+          ruby ios-src/install-vc.rb
+
       - name: Register the bundle id (first run only)
         run: |
           app-store-connect bundle-ids create "$BUNDLE_ID" --name "Elior Projects" --platform IOS > /tmp/bid.log 2>&1 && echo "::notice::bundle id registered" || echo "::notice::bundle id: $(tail -n 1 /tmp/bid.log | cut -c1-160)"
