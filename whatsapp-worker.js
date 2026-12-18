@@ -2194,20 +2194,26 @@ async function mcpHandle(request, env, url) {
 
 // ════════════════════════════════════════════════════════════════
 // /relay/push — Elior Projects notifications (topic com.ravidstudio.projects, production APNs)
-//   POST, header X-Relay-Signature: base64( Ed25519 signature over the exact raw body bytes )
+//   POST, headers X-Elior-Timestamp: <unix s> + X-Elior-Signature: ed25519=<b64 sig over "<ts>."+raw body>
+//   (legacy: X-Relay-Signature: b64 sig over the raw body, ts in ms)
 //   body {tokens:[hex…] (1–20), title, body, url, ts (ms since epoch, within 5 minutes)}
 //   → {ok, sent, results:[{token:'…last8', status, reason}], invalid:[full tokens Apple rejected for good]}
 // The public key: RELAY_PUBKEY (worker secret/var) or the constant below — base64 of the 32-byte raw key
 // or of the SPKI DER. Until one is set the endpoint answers 503.
 // ════════════════════════════════════════════════════════════════
-const RELAY_PUBKEY_B64 = '';
+const RELAY_PUBKEY_B64 = 'eILsiY/qi5BB5z5BCmMfo6GG89CntxLEHtwv0e8WE8k=';   // platform public key (not secret)
 const PROJECTS_TOPIC = 'com.ravidstudio.projects';
 async function relayPush(request, env) {
   const raw = new Uint8Array(await request.arrayBuffer());
   const pub = String((env && env.RELAY_PUBKEY) || RELAY_PUBKEY_B64 || '').trim();
   if (!pub) return json({ error: 'relay not configured' }, 503);
-  const sigB64 = String(request.headers.get('X-Relay-Signature') || '').trim();
-  if (!sigB64) return json({ error: 'unsigned' }, 401);
+  // Platform format: X-Elior-Timestamp: <unix seconds>, X-Elior-Signature: ed25519=<base64> over "<ts>.<raw body>"
+  // Legacy format: X-Relay-Signature: <base64> over the raw body
+  const eSig = String(request.headers.get('X-Elior-Signature') || '').trim();
+  const eTs = String(request.headers.get('X-Elior-Timestamp') || '').trim();
+  const lSig = String(request.headers.get('X-Relay-Signature') || '').trim();
+  if (!eSig && !lSig) return json({ error: 'unsigned' }, 401);
+  if (eSig && !/^\d{9,11}$/.test(eTs)) return json({ error: 'bad timestamp' }, 401);
   const b64 = x => Uint8Array.from(atob(x.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   let ok = false;
   try {
@@ -2215,12 +2221,19 @@ async function relayPush(request, env) {
     const key = kb.length === 32
       ? await crypto.subtle.importKey('raw', kb, { name: 'Ed25519' }, false, ['verify'])
       : await crypto.subtle.importKey('spki', kb, { name: 'Ed25519' }, false, ['verify']);
-    ok = await crypto.subtle.verify({ name: 'Ed25519' }, key, b64(sigB64), raw);
+    if (eSig) {
+      const pre = new TextEncoder().encode(eTs + '.'), msg = new Uint8Array(pre.length + raw.length);
+      msg.set(pre, 0); msg.set(raw, pre.length);
+      ok = await crypto.subtle.verify({ name: 'Ed25519' }, key, b64(eSig.replace(/^ed25519=/i, '')), msg);
+    } else ok = await crypto.subtle.verify({ name: 'Ed25519' }, key, b64(lSig), raw);
   } catch (_) { ok = false; }
   if (!ok) return json({ error: 'bad signature' }, 401);
   let b; try { b = JSON.parse(new TextDecoder().decode(raw)); } catch (_) { return json({ error: 'bad json' }, 400); }
   const ts = Number(b.ts) || 0;
-  if (!ts || Math.abs(Date.now() - ts) > 5 * 60e3) return json({ error: 'stale' }, 401);
+  if (eSig) {
+    if (String(ts) !== eTs) return json({ error: 'timestamp mismatch' }, 401);
+    if (Math.abs(Date.now() / 1000 - ts) > 300) return json({ error: 'stale' }, 401);
+  } else if (!ts || Math.abs(Date.now() - ts) > 5 * 60e3) return json({ error: 'stale' }, 401);
   const tokens = (Array.isArray(b.tokens) ? b.tokens : []).map(t => String(t || '').replace(/[^0-9a-fA-F]/g, '')).filter(t => t.length >= 32);
   if (!tokens.length || tokens.length > 20) return json({ error: 'need 1–20 tokens' }, 400);
   if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return json({ error: 'apns not configured' }, 503);
@@ -2238,5 +2251,5 @@ async function relayPush(request, env) {
     results.push({ token: '…' + t.slice(-8), status, reason });
   }
   await diag(env, 'relay-push', { n: tokens.length, sent: results.filter(r => r.status === 200).length, invalid: invalid.length }).catch(() => {});
-  return json({ ok: true, sent: results.filter(r => r.status === 200).length, results, invalid });
+  return json({ ok: true, sent: results.filter(r => r.status === 200).length, results, invalid, invalid_tokens: invalid });
 }
