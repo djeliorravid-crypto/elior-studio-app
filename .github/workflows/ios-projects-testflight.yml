@@ -203,7 +203,7 @@ jobs:
           # both certificates share one private key, so the second import says "already exists" — that's fine
           keychain add-certificates || true
           echo "signing identities: $(security find-identity -v | grep -c 'Apple Distribution\|3rd Party Mac Developer Installer\|Mac Installer Distribution')"
-          PROF=$(ls -t ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/MAC_CATALYST_APP_STORE_* ~/Library/MobileDevice/Provisioning\ Profiles/* 2>/dev/null | head -1)
+          PROF=$(ls -t ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/MAC_CATALYST_APP_STORE_* ~/Library/MobileDevice/Provisioning\ Profiles/* 2>/dev/null | head -1 || true)
           echo "profile file found: $([ -n "$PROF" ] && echo yes || echo no)"
           security cms -D -i "$PROF" > /tmp/prof.plist
           echo "PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /tmp/prof.plist)" >> $GITHUB_ENV
