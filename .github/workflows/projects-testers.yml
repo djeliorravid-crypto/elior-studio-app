@@ -1,0 +1,48 @@
+# Elior Projects: internal TestFlight group "אני" with only the account holder, all builds included.
+# Public repo — the log prints counts and statuses only (no emails, no names).
+name: Elior Projects — TestFlight testers
+on: workflow_dispatch
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install --quiet pyjwt cryptography requests
+      - env:
+          ISS: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          KID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          PK: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, time, jwt, requests
+          tok = jwt.encode({'iss': os.environ['ISS'], 'iat': int(time.time()), 'exp': int(time.time()) + 1100, 'aud': 'appstoreconnect-v1'}, os.environ['PK'], algorithm='ES256', headers={'kid': os.environ['KID'], 'typ': 'JWT'})
+          H = {'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json'}; B = 'https://api.appstoreconnect.apple.com/v1'
+          def g(p, **kw): r = requests.get(B + p, headers=H, **kw); return r.status_code, (r.json() if r.content else {})
+          def post(p, body): r = requests.post(B + p, headers=H, json=body); return r.status_code, (r.json() if r.content else {})
+          s, apps = g('/apps', params={'filter[bundleId]': 'com.ravidstudio.projects'})
+          if not apps.get('data'): print('app not found', s); raise SystemExit(1)
+          app = apps['data'][0]['id']; print('app found')
+          s, grs = g('/apps/%s/betaGroups' % app)
+          grp = next((x for x in grs.get('data', []) if x['attributes'].get('name') == 'אני'), None)
+          if not grp:
+              s, r = post('/betaGroups', {'data': {'type': 'betaGroups', 'attributes': {'name': 'אני', 'isInternalGroup': True, 'hasAccessToAllBuilds': True}, 'relationships': {'app': {'data': {'type': 'apps', 'id': app}}}}})
+              print('create group', s, (r.get('errors') or [{}])[0].get('detail', '')[:160]); grp = r.get('data')
+          else: print('group exists')
+          if not grp: raise SystemExit(1)
+          gid = grp['id']
+          s, us = g('/users', params={'filter[roles]': 'ACCOUNT_HOLDER', 'limit': 5})
+          holders = us.get('data', []); print('account holders', len(holders))
+          if not holders: raise SystemExit(1)
+          a = holders[0]['attributes']; email = a.get('username') or a.get('email')
+          s, bt = g('/betaGroups/%s/betaTesters' % gid, params={'limit': 50})
+          members = bt.get('data', []); print('members before', len(members))
+          if not any((m['attributes'].get('email') or '').lower() == (email or '').lower() for m in members):
+              s, r = post('/betaTesters', {'data': {'type': 'betaTesters', 'attributes': {'email': email, 'firstName': a.get('firstName') or 'Elior', 'lastName': a.get('lastName') or 'Ravid'}, 'relationships': {'betaGroups': {'data': [{'type': 'betaGroups', 'id': gid}]}}}})
+              print('add tester', s, (r.get('errors') or [{}])[0].get('detail', '')[:160])
+          s, bt = g('/betaGroups/%s/betaTesters' % gid, params={'limit': 50}); members = bt.get('data', [])
+          others = [m for m in members if (m['attributes'].get('email') or '').lower() != (email or '').lower()]
+          print('members now', len(members), 'others', len(others))
+          s, bl = g('/builds', params={'filter[app]': app, 'limit': 5, 'sort': '-uploadedDate'})
+          for b in bl.get('data', []):
+              print('build', b['attributes'].get('version'), b['attributes'].get('processingState'))
+              r = requests.post(B + '/betaGroups/%s/relationships/builds' % gid, headers=H, json={'data': [{'type': 'builds', 'id': b['id']}]}); print('attach build', r.status_code)
+          PY
