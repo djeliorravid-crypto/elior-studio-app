@@ -24,10 +24,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         } catch {}
         application.beginReceivingRemoteControlEvents()
 
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-            if granted { DispatchQueue.main.async { application.registerForRemoteNotifications() } }
+        // permission is asked when the page requests it (window.webkit.messageHandlers.push → {action:'register'})
+        UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().getNotificationSettings { st in
+            if st.authorizationStatus == .authorized { DispatchQueue.main.async { application.registerForRemoteNotifications() } }
         }
         // cold launch from a notification tap
         if let info = launchOptions?[.remoteNotification] as? [AnyHashable: Any], let u = info["url"] as? String {

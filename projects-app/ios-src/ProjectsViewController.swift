@@ -8,6 +8,7 @@ import UIKit
 import WebKit
 import Capacitor
 import UniformTypeIdentifiers
+import UserNotifications
 
 @objc(ProjectsViewController)
 class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate {
@@ -21,28 +22,40 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         #if targetEnvironment(macCatalyst)
         MenuBarExtra.shared.install(vc: self)
         #endif
-        NotificationCenter.default.addObserver(forName: .epPushToken, object: nil, queue: .main) { [weak self] _ in self?.pushRegistered = false; self?.registerPush() }
+        installPushBridge()
+        NotificationCenter.default.addObserver(forName: .epPushToken, object: nil, queue: .main) { [weak self] _ in self?.registerPush() }
         NotificationCenter.default.addObserver(forName: .epOpenURL, object: nil, queue: .main) { [weak self] _ in self?.openPendingURL() }
-        // the page must be the signed-in platform page for the cookie to go along — keep trying quietly
-        pushTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in self?.registerPush(); self?.openPendingURL() }
+        pushTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in self?.openPendingURL() }
     }
 
-    // MARK: push token → platform (POST /api/studio/push/apns, with the studio session cookie)
+    // MARK: push — the page's contract: it posts {action:'register'} to messageHandlers.push;
+    // we ask permission, register with APNs, and hand the token back via window.studioNativePushToken(token, env).
     private var pushTimer: Timer?
-    private var pushRegistered = false
-    private func registerPush() {
-        guard !pushRegistered, let wv = webView, let token = UserDefaults.standard.string(forKey: "ep_push_token") else { return }
-        guard let host = wv.url?.host, !host.hasSuffix("github.io") else { return }
-        #if targetEnvironment(macCatalyst)
-        let platform = "mac"
-        #else
-        let platform = "ios"
-        #endif
-        let body = "{\"token\":\"\(token)\",\"platform\":\"\(platform)\",\"bundle\":\"com.ravidstudio.projects\",\"env\":\"production\"}"
-        let js = "const r = await fetch('/api/studio/push/apns', {method:'POST', credentials:'include', headers:{'Content-Type':'application/json'}, body: b}); return r.status;"
-        wv.callAsyncJavaScript(js, arguments: ["b": body], in: nil, in: .page) { [weak self] result in
-            if case .success(let v) = result, let code = v as? Int, (200..<300).contains(code) { self?.pushRegistered = true }
+    private var pushWanted = false
+    private func installPushBridge() {
+        guard let ucc = webView?.configuration.userContentController else { return }
+        ucc.removeScriptMessageHandler(forName: "push")
+        ucc.add(PushMessageProxy(owner: self), name: "push")
+    }
+    fileprivate func handlePushMessage(_ body: Any) {
+        guard let d = body as? [String: Any], (d["action"] as? String) == "register" else { return }
+        pushWanted = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            guard granted else { return }
+            DispatchQueue.main.async {
+                UIApplication.shared.registerForRemoteNotifications()
+                self.registerPush()   // a token from an earlier launch can go straight away
+            }
         }
+    }
+    private func registerPush() {
+        guard pushWanted, let wv = webView, let token = UserDefaults.standard.string(forKey: "ep_push_token") else { return }
+        #if DEBUG
+        let env = "sandbox"
+        #else
+        let env = "production"
+        #endif
+        wv.evaluateJavaScript("window.studioNativePushToken && window.studioNativePushToken('\(token)','\(env)'); true", completionHandler: nil)
     }
 
     // MARK: notification tap → open the song
@@ -212,3 +225,13 @@ final class MenuBarExtra: NSObject {
     }
 }
 #endif
+
+
+// WKUserContentController keeps a strong reference to its handler — a small proxy avoids a retain cycle.
+final class PushMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var owner: ProjectsViewController?
+    init(owner: ProjectsViewController) { self.owner = owner }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        owner?.handlePushMessage(message.body)
+    }
+}
