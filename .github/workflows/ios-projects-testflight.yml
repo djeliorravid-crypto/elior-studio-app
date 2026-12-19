@@ -131,6 +131,11 @@ jobs:
           agvtool new-version -all "$(date +%s)"
           xcode-project build-ipa --project "$XCODE_PROJECT" --scheme "$XCODE_SCHEME" 2>&1 | tail -n 40
 
+      - name: Signed entitlements check (aps-environment)
+        run: |
+          IPA=$(ls ios/App/build/ios/ipa/*.ipa | head -1); rm -rf /tmp/ipa && mkdir /tmp/ipa && unzip -q "$IPA" -d /tmp/ipa
+          APPD=$(ls -d /tmp/ipa/Payload/*.app | head -1)
+          codesign -d --entitlements - --xml "$APPD" 2>/dev/null | plutil -convert json -o - - | python3 -c "import json,sys; d=json.load(sys.stdin); print('aps-environment:', d.get('aps-environment')); print('bundle team ok:', bool(d.get('com.apple.developer.team-identifier')))"
       - name: Upload to TestFlight
         run: |
           IPA=$(ls ios/App/build/ios/ipa/*.ipa | head -1)

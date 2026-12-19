@@ -2253,7 +2253,7 @@ async function relayPush(request, env) {
     let status = 0, reason = '', apnsId = '';
     try {
       const r = await fetch('https://api.push.apple.com/3/device/' + t, { method: 'POST',
-        headers: { authorization: 'bearer ' + jwt, 'apns-topic': PROJECTS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-expiration': '0' }, body: payload });
+        headers: { authorization: 'bearer ' + jwt, 'apns-topic': PROJECTS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400) }, body: payload });
       status = r.status; apnsId = r.headers.get('apns-id') || '';
       if (!r.ok) { const txt = await r.text().catch(() => ''); try { reason = JSON.parse(txt).reason || txt.slice(0, 80); } catch (_) { reason = txt.slice(0, 80) || 'HTTP ' + r.status; } }
     } catch (e) { reason = 'network: ' + String(e && e.message || e).slice(0, 60); }
@@ -2262,7 +2262,7 @@ async function relayPush(request, env) {
   }
   const sent = results.filter(r => r.status === 200).length;
   // diagnostics: Apple's status codes and reasons only (no tokens, no message text)
-  await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), ownKey, titleLen: aTitle.length, bodyLen: aBody.length, emptyIn, keys: Object.keys(b).join(','), tok: tokens.map(t => t.length + '…' + t.slice(-4)), push: 'alert/10/' + PROJECTS_TOPIC, team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
+  await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), ownKey, titleLen: aTitle.length, bodyLen: aBody.length, emptyIn, keys: Object.keys(b).join(','), tok: tokens.map(t => t.length + '…' + t.slice(-4)), push: 'alert/10/24h/' + PROJECTS_TOPIC, apnsId: results.map(r => r.apns_id), team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
   // HTTP 200 only when Apple accepted at least one; otherwise 502 with Apple's real answers
   return json({ ok: sent > 0, sent, results, invalid, invalid_tokens: invalid }, sent > 0 ? 200 : 502);
 }
