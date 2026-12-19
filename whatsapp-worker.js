@@ -2236,9 +2236,12 @@ async function relayPush(request, env) {
   } else if (!ts || Math.abs(Date.now() - ts) > 5 * 60e3) return json({ error: 'stale' }, 401);
   const tokens = (Array.isArray(b.tokens) ? b.tokens : []).map(t => String(t || '').replace(/[^0-9a-fA-F]/g, '')).filter(t => t.length >= 32);
   if (!tokens.length || tokens.length > 20) return json({ error: 'need 1–20 tokens' }, 400);
-  if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return json({ error: 'apns not configured' }, 503);
+  if (!(env.PROJECTS_APNS_KEY || env.APNS_KEY) || !(env.PROJECTS_APNS_KEY_ID || env.APNS_KEY_ID) || !env.APNS_TEAM_ID) return json({ error: 'apns not configured' }, 503);
   const payload = JSON.stringify({ aps: { alert: { title: String(b.title || '').slice(0, 120), body: String(b.body || '').slice(0, 400) }, sound: 'default' }, url: String(b.url || '').slice(0, 500) });
-  const jwt = await apnsJwt(env);
+  // Elior Projects may use its own APNs key (PROJECTS_APNS_KEY / PROJECTS_APNS_KEY_ID, same team) — the Maestro key
+  // is sandbox-only for production tokens (Apple: BadEnvironmentKeyInToken). Maestro itself keeps APNS_KEY untouched.
+  const ownKey = !!(env.PROJECTS_APNS_KEY && env.PROJECTS_APNS_KEY_ID);
+  const jwt = await apnsJwt(ownKey ? { APNS_KEY: env.PROJECTS_APNS_KEY, APNS_KEY_ID: env.PROJECTS_APNS_KEY_ID, APNS_TEAM_ID: env.PROJECTS_APNS_TEAM_ID || env.APNS_TEAM_ID } : env);
   const results = [], invalid = [];
   for (const t of tokens) {
     let status = 0, reason = '', apnsId = '';
@@ -2253,7 +2256,7 @@ async function relayPush(request, env) {
   }
   const sent = results.filter(r => r.status === 200).length;
   // diagnostics: Apple's status codes and reasons only (no tokens, no message text)
-  await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), kid: String(env.APNS_KEY_ID || '').length > 0, team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
+  await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), ownKey, team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
   // HTTP 200 only when Apple accepted at least one; otherwise 502 with Apple's real answers
   return json({ ok: sent > 0, sent, results, invalid, invalid_tokens: invalid }, sent > 0 ? 200 : 502);
 }
