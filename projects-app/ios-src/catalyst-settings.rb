@@ -16,6 +16,8 @@ t.build_configurations.each do |c|
   s['DEVELOPMENT_TEAM'] = team
   s['CODE_SIGN_IDENTITY[sdk=macosx*]'] = 'Apple Distribution'
   s['PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]'] = profile
+  s['PRODUCT_NAME'] = 'Elior Projects'      # Finder / Applications show "Elior Projects.app"
+  s['PRODUCT_MODULE_NAME'] = 'App'          # Swift module name unchanged
 end
 proj.save
 puts 'catalyst settings applied'

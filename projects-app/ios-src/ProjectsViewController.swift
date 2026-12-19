@@ -13,6 +13,43 @@ import UserNotifications
 @objc(ProjectsViewController)
 class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate {
     private var dropInteraction: UIDropInteraction?
+    private var topPin: NSLayoutConstraint?
+
+    #if targetEnvironment(macCatalyst)
+    // Height of the window's title bar that covers the content: the gap between the NSWindow's frame top
+    // and its contentLayoutRect top (AppKit, read through the runtime). Falls back to the safe area.
+    private func titlebarGap() -> CGFloat {
+        typealias RectFn = @convention(c) (AnyObject, Selector) -> CGRect
+        guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+              let wins = app.value(forKey: "windows") as? [NSObject] else { return 0 }
+        var best: CGFloat = 0
+        for w in wins {
+            let fs = NSSelectorFromString("frame"), cs = NSSelectorFromString("contentLayoutRect")
+            guard w.responds(to: cs) else { continue }
+            let f = unsafeBitCast(w.method(for: fs), to: RectFn.self)(w, fs)
+            let c = unsafeBitCast(w.method(for: cs), to: RectFn.self)(w, cs)
+            let gap = f.height - (c.origin.y + c.height)
+            if gap > best && gap < 120 { best = gap }
+        }
+        return best
+    }
+    private func updateTopPin() {
+        guard let pin = topPin else { return }
+        let want = max(view.safeAreaInsets.top, titlebarGap())
+        if abs(pin.constant - want) > 0.5 { pin.constant = want }
+        diag["titlebar"] = Int(want)
+    }
+    override open func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); updateTopPin() }
+    override open func viewSafeAreaInsetsDidChange() { super.viewSafeAreaInsetsDidChange(); updateTopPin() }
+    #endif
+
+    // diagnostics the page can read (window.studioNativeDiag) — no personal data
+    var diag: [String: Any] = [:] { didSet { publishDiag() } }
+    private func publishDiag() {
+        guard let d = try? JSONSerialization.data(withJSONObject: diag), let j = String(data: d, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.studioNativeDiag=\(j);true", completionHandler: nil)
+    }
     private var timer: Timer?
 
     override open func capacitorDidLoad() {
@@ -34,8 +71,10 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
             view = box
             box.addSubview(wv)
             wv.translatesAutoresizingMaskIntoConstraints = false
+            let top = wv.topAnchor.constraint(equalTo: box.topAnchor)
+            topPin = top
             NSLayoutConstraint.activate([
-                wv.topAnchor.constraint(equalTo: box.safeAreaLayoutGuide.topAnchor),
+                top,
                 wv.bottomAnchor.constraint(equalTo: box.bottomAnchor),
                 wv.leadingAnchor.constraint(equalTo: box.leadingAnchor),
                 wv.trailingAnchor.constraint(equalTo: box.trailingAnchor)
@@ -43,7 +82,14 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         }
         #endif
         // WebKit recreates its content view lazily; keep our interaction in charge.
-        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.installDrop() }
+        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.installDrop()
+            #if targetEnvironment(macCatalyst)
+            self?.updateTopPin()
+            self?.diag["menuBar"] = MenuBarExtra.shared.status
+            #endif
+            self?.diag["pushBridge"] = true
+        }
         installDrop()
         #if targetEnvironment(macCatalyst)
         MenuBarExtra.shared.install(vc: self)
@@ -246,6 +292,7 @@ final class MenuBarExtra: NSObject {
     private var unread = 0
     private var lastIconKey = ""
     private var poll: Timer?
+    var status = "not-started"
 
     private typealias FrameInit = @convention(c) (AnyObject, Selector, CGRect) -> Unmanaged<AnyObject>
     private typealias SetSel = @convention(c) (AnyObject, Selector, Selector) -> Void
@@ -267,14 +314,15 @@ final class MenuBarExtra: NSObject {
 
     func install(vc: ProjectsViewController) {
         self.vc = vc
-        guard statusItem == nil,
-              let barCls = NSClassFromString("NSStatusBar") as? NSObject.Type,
-              let bar = barCls.perform(NSSelectorFromString("systemStatusBar"))?.takeUnretainedValue() as? NSObject else { return }
+        guard statusItem == nil else { return }
+        guard let barCls = NSClassFromString("NSStatusBar") as? NSObject.Type,
+              let bar = barCls.perform(NSSelectorFromString("systemStatusBar"))?.takeUnretainedValue() as? NSObject else { status = "no-statusbar"; return }
         let lenSel = NSSelectorFromString("statusItemWithLength:")
         typealias StatusItemFn = @convention(c) (AnyObject, Selector, CGFloat) -> Unmanaged<AnyObject>
         let makeItem = unsafeBitCast(bar.method(for: lenSel), to: StatusItemFn.self)
-        guard let item = makeItem(bar, lenSel, -1).takeUnretainedValue() as? NSObject else { return }
+        guard let item = makeItem(bar, lenSel, -1).takeUnretainedValue() as? NSObject else { status = "no-item"; return }
         statusItem = item
+        status = "item"
         // a status item the user once dragged out stays hidden unless we say otherwise
         if item.responds(to: NSSelectorFromString("setAutosaveName:")) { item.setValue("EliorProjectsMenu", forKey: "autosaveName") }
         if item.responds(to: NSSelectorFromString("setVisible:")) { item.setValue(true, forKey: "visible") }
@@ -319,6 +367,7 @@ final class MenuBarExtra: NSObject {
         m.setValue(self, forKey: "delegate")
         menu = m
         item.setValue(m, forKey: "menu")
+        status = "ok" + (item.responds(to: NSSelectorFromString("isVisible")) && (item.value(forKey: "visible") as? Bool) == false ? "-hidden" : "") + (button == nil ? "-nobutton" : "")
 
         poll = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshUnread() }
         RunLoop.main.add(poll!, forMode: .common)
