@@ -111,6 +111,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
             self?.diag["menuBar"] = MenuBarExtra.shared.status
             #endif
             self?.diag["pushBridge"] = true
+            if let u = self?.webView?.url, let h = u.host, !h.hasSuffix("github.io"), let sc = u.scheme { UserDefaults.standard.set(sc + "://" + h, forKey: "ep_origin") }
         }
         installDrop()
         #if targetEnvironment(macCatalyst)
@@ -361,18 +362,23 @@ final class MenuBarExtra: NSObject {
         }
 
         // search row (custom view)
-        if let box = make("NSView", frame: CGRect(x: 0, y: 0, width: 250, height: 34)),
-           let sf = make("NSSearchField", frame: CGRect(x: 10, y: 5, width: 230, height: 24)) {
-            sf.setValue("חיפוש שיר או אלבום", forKey: "placeholderString")
-            sf.setValue(true, forKey: "sendsWholeSearchString")
-            setAction(sf, "doSearch:")
+        if let box = make("NSView", frame: CGRect(x: 0, y: 0, width: 300, height: 36)),
+           let sf = make("NSSearchField", frame: CGRect(x: 10, y: 6, width: 280, height: 24)) {
+            sf.setValue("חיפוש זמר, שיר או אלבום", forKey: "placeholderString")
+            sf.setValue(false, forKey: "sendsWholeSearchString")
+            if sf.responds(to: NSSelectorFromString("setSendsSearchStringImmediately:")) { sf.setValue(true, forKey: "sendsSearchStringImmediately") }
+            setAction(sf, "searchChanged:")
             _ = box.perform(NSSelectorFromString("addSubview:"), with: sf)
             let row = itemCls.init()
             row.setValue(box, forKey: "view")
             _ = m.perform(NSSelectorFromString("addItem:"), with: row)
             field = sf
+            // Enter in the field: open the first result, or the studio search for the text
+            NotificationCenter.default.addObserver(forName: NSNotification.Name("NSControlTextDidEndEditingNotification"), object: sf, queue: .main) { [weak self] n in
+                if let mv = (n.userInfo?["NSTextMovement"] as? Int), mv == 0x10 { self?.doSearch(nil) }
+            }
         }
-        let entries: [(String, String)] = [("שיר חדש…", "newSong:"), ("גרסה חדשה…", "newVersion:"), ("אלבום חדש…", "newAlbum:"), ("אמן חדש…", "newArtist:"), ("-", ""), ("הערות ועדכונים", "openUpdates:"), ("-", ""), ("פתיחת Elior Projects", "openApp:")]
+        let entries: [(String, String)] = [("שיר חדש…", "newSong:"), ("גרסה חדשה…", "newVersion:"), ("אלבום חדש…", "newAlbum:"), ("אמן חדש…", "newArtist:"), ("-", ""), ("הערות ועדכונים", "openUpdates:")]
         for (title, action) in entries {
             let mi: NSObject
             if title == "-" {
@@ -402,6 +408,7 @@ final class MenuBarExtra: NSObject {
     // NSMenuDelegate (found by selector)
     @objc func menuWillOpen(_ m: AnyObject) {
         field?.setValue("", forKey: "stringValue")
+        showResults([])
         refreshUnread()
         let t = Timer(timeInterval: 0.05, repeats: false) { [weak self] _ in
             guard let f = self?.field, let w = f.value(forKey: "window") as? NSObject else { return }
@@ -463,12 +470,97 @@ final class MenuBarExtra: NSObject {
         button.setValue(img, forKey: "image")
     }
 
+    // ── live search results inside the menu (rows right under the search field) ──
+    struct Hit { let type: String; let title: String; let subtitle: String; let url: String }
+    private var resultItems: [NSObject] = []
+    private var hits: [Hit] = []
+    private var searchSeq = 0
+    @objc func searchChanged(_ sender: Any?) {
+        let q = ((field?.value(forKey: "stringValue") as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        searchSeq += 1; let seq = searchSeq
+        if q.count < 2 { showResults([]); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self, seq == self.searchSeq else { return }
+            self.fetchHits(q) { list in if seq == self.searchSeq { self.showResults(list) } }
+        }
+    }
+    private var origin: String { UserDefaults.standard.string(forKey: "ep_origin") ?? "https://www.eliorravid.com" }
+    // GET <origin>/api/studio/search?q=… with the app's own sign-in cookies → [{type,title,subtitle,url}]
+    private func fetchHits(_ q: String, done: @escaping ([Hit]) -> Void) {
+        guard let base = URL(string: origin), var c = URLComponents(url: base.appendingPathComponent("/api/studio/search"), resolvingAgainstBaseURL: false) else { done([]); return }
+        c.queryItems = [URLQueryItem(name: "q", value: q)]
+        guard let url = c.url else { done([]); return }
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+            var req = URLRequest(url: url, timeoutInterval: 6)
+            let mine = cookies.filter { url.host?.hasSuffix($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) == true }
+            HTTPCookie.requestHeaderFields(with: mine).forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            URLSession.shared.dataTask(with: req) { data, resp, _ in
+                var out: [Hit] = []
+                if (resp as? HTTPURLResponse)?.statusCode == 200, let data = data,
+                   let any = try? JSONSerialization.jsonObject(with: data),
+                   let arr = (any as? [[String: Any]]) ?? ((any as? [String: Any])?["results"] as? [[String: Any]]) {
+                    for d in arr.prefix(10) {
+                        let u = (d["url"] as? String) ?? ""
+                        guard !u.isEmpty else { continue }
+                        out.append(Hit(type: (d["type"] as? String) ?? "", title: (d["title"] as? String) ?? "", subtitle: (d["subtitle"] as? String) ?? "", url: u))
+                    }
+                }
+                DispatchQueue.main.async { done(out) }
+            }.resume()
+        }
+    }
+    private func showResults(_ list: [Hit]) {
+        guard let m = menu, let itemCls = NSClassFromString("NSMenuItem") as? NSObject.Type else { return }
+        for it in resultItems { _ = m.perform(NSSelectorFromString("removeItem:"), with: it) }
+        resultItems.removeAll(); hits = list
+        guard !list.isEmpty else { return }
+        let groups: [(String, String, String)] = [("song", "שירים", "music.note"), ("artist", "אמנים", "person.crop.circle"), ("album", "אלבומים", "square.stack")]
+        var idx = 1   // right after the search row
+        func insert(_ o: NSObject) {
+            typealias InsFn = @convention(c) (AnyObject, Selector, AnyObject, Int) -> Void
+            let sel = NSSelectorFromString("insertItem:atIndex:")
+            unsafeBitCast(m.method(for: sel), to: InsFn.self)(m, sel, o, idx); idx += 1; resultItems.append(o)
+        }
+        let known = Set(groups.map { $0.0 })
+        let all = groups + [("other", "עוד", "magnifyingglass")]
+        for (type, label, symbol) in all {
+            let part = list.enumerated().filter { type == "other" ? !known.contains($0.element.type) : $0.element.type == type }
+            if part.isEmpty { continue }
+            let head: NSObject
+            if let h = itemCls.perform(NSSelectorFromString("sectionHeaderWithTitle:"), with: label)?.takeUnretainedValue() as? NSObject { head = h }
+            else { head = itemCls.init(); head.setValue(label, forKey: "title"); head.setValue(false, forKey: "enabled") }
+            insert(head)
+            for (i, h) in part {
+                let mi = itemCls.init()
+                mi.setValue(h.title, forKey: "title")
+                if mi.responds(to: NSSelectorFromString("setSubtitle:")), !h.subtitle.isEmpty { mi.setValue(h.subtitle, forKey: "subtitle") }
+                if let imgCls = NSClassFromString("NSImage") as? NSObject.Type,
+                   let img = imgCls.perform(NSSelectorFromString("imageWithSystemSymbolName:accessibilityDescription:"), with: symbol, with: label)?.takeUnretainedValue() as? NSObject { mi.setValue(img, forKey: "image") }
+                mi.setValue(i, forKey: "tag")
+                setAction(mi, "openHit:")
+                insert(mi)
+            }
+        }
+        if let sep = itemCls.perform(NSSelectorFromString("separatorItem"))?.takeUnretainedValue() as? NSObject { insert(sep) }
+    }
+    @objc func openHit(_ sender: Any?) {
+        guard let o = sender as? NSObject, let i = o.value(forKey: "tag") as? Int else { return }
+        openHitIndex(i)
+    }
+    private func openHitIndex(_ i: Int) {
+        guard hits.indices.contains(i) else { return }
+        let u = hits[i].url.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "%27")
+        perform(js: "location.href=new URL('\(u)', location.origin).href;true", path: u.hasPrefix("/") ? u : nil)
+    }
+
     // ── actions ──
     // Each action works with or without an open window: with a window it runs in the page right away;
     // after the window was closed it opens a new one and the page opens the path once it has loaded.
     @objc func doSearch(_ sender: Any?) {
         let q = ((field?.value(forKey: "stringValue") as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         _ = menu?.perform(NSSelectorFromString("cancelTracking"))
+        if !hits.isEmpty { openHitIndex(0); return }
         guard !q.isEmpty, let data = try? JSONSerialization.data(withJSONObject: [q]), let arr = String(data: data, encoding: .utf8) else { return }
         let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         perform(js: "(function(q){if(window.studioSearch){window.studioSearch(q);}else{location.href=location.origin+'/studio?q='+encodeURIComponent(q);}})(\(arr)[0]);true", path: "/studio?q=" + enc)
@@ -523,12 +615,24 @@ final class MenuBarExtra: NSObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
             epDiag("selftest before-close windows=" + wins())
-            if let sess = UIApplication.shared.connectedScenes.first?.session {
-                UIApplication.shared.requestSceneSessionDestruction(sess, options: nil, errorHandler: nil)
+            // results rows inside the menu (sample data, no network)
+            self.showResults([Hit(type: "song", title: "a", subtitle: "s", url: "/studio"), Hit(type: "artist", title: "b", subtitle: "", url: "/studio")])
+            epDiag("selftest result rows=\(self.resultItems.count)")
+            self.showResults([])
+            // close the window the way the red button does (NSWindow performClose:)
+            if let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+               let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+               let ws = app.value(forKey: "windows") as? [NSObject] {
+                var n = 0
+                for w in ws where (w.value(forKey: "visible") as? Bool) == true && w.responds(to: NSSelectorFromString("performClose:")) {
+                    if NSStringFromClass(type(of: w)).contains("StatusBar") || NSStringFromClass(type(of: w)).contains("Menu") { continue }
+                    _ = w.perform(NSSelectorFromString("performClose:"), with: nil); n += 1
+                }
+                epDiag("selftest closed \(n) window(s)")
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
-            epDiag("selftest after-close alive=yes windows=" + wins() + " statusItem=" + (self.statusItem != nil ? "yes" : "no"))
+            epDiag("selftest after-close alive=yes windows=" + wins() + " vcAlive=" + (self.vc != nil ? "yes" : "no") + " statusItem=" + (self.statusItem != nil ? "yes" : "no"))
             self.openApp(nil)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
