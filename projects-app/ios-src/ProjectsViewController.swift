@@ -704,24 +704,31 @@ final class MenuBarExtra: NSObject {
                 epDiag("selftest page " + ((r as? String) ?? "nil"))
             }
         }
-        // each action with the window OPEN: report where the page went (test runner, not signed in)
-        let acts: [(String, () -> Void)] = [("song", { self.newSong(nil) }), ("version", { self.newVersion(nil) }), ("album", { self.newAlbum(nil) }), ("artist", { self.newArtist(nil) }), ("updates", { self.openUpdates(nil) })]
+        // heartbeat from a background thread: shows whether the main thread is still responsive
+        DispatchQueue.global().async {
+            var k = 0
+            while k < 30 { k += 1; Thread.sleep(forTimeInterval: 5)
+                let sem = DispatchSemaphore(value: 0); DispatchQueue.main.async { sem.signal() }
+                epDiag("selftest heartbeat \(k * 5)s main=" + (sem.wait(timeout: .now() + 2) == .success ? "ok" : "BLOCKED"))
+            }
+        }
+        // 1) the window CLOSED: close, choose "album", the new window should land on it
+        DispatchQueue.main.asyncAfter(deadline: .now() + 46) { MenuBarExtra.closeAllWindows() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 50) { epDiag("selftest 2nd close: alive windows=" + wins()) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 52) { self.newAlbum(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 72) {
+            let u = self.vc?.webView?.url; epDiag("selftest action album closed-window → " + (u?.path ?? "") + "?" + (u?.query ?? "") + " windows=" + wins())
+        }
+        // 2) each action with the window OPEN
+        let acts: [(String, () -> Void)] = [("song", { self.newSong(nil) }), ("artist", { self.newArtist(nil) }), ("updates", { self.openUpdates(nil) })]
         for (i, a) in acts.enumerated() {
-            let at = 46.0 + Double(i) * 8
-            DispatchQueue.main.asyncAfter(deadline: .now() + at) { a.1() }
+            let at = 76.0 + Double(i) * 8
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) { epDiag("selftest action \(a.0) start"); a.1() }
             DispatchQueue.main.asyncAfter(deadline: .now() + at + 6) {
                 let u = self.vc?.webView?.url; epDiag("selftest action \(a.0) open-window → " + (u?.path ?? "") + "?" + (u?.query ?? ""))
             }
         }
-        // one action with the window CLOSED: close, choose "album", the new window should land on it
-        DispatchQueue.main.asyncAfter(deadline: .now() + 88) { MenuBarExtra.closeAllWindows() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 92) { epDiag("selftest 2nd close: alive windows=" + wins()) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 94) { self.newAlbum(nil) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 100) { epDiag("selftest after album: windows=" + wins()) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 118) {
-            let u = self.vc?.webView?.url; epDiag("selftest action album closed-window → " + (u?.path ?? "") + "?" + (u?.query ?? "") + " windows=" + wins())
-            exit(0)
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 104) { epDiag("selftest done"); exit(0) }
     }
 
     static func closeAllWindows() {
