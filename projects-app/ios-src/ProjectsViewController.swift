@@ -32,6 +32,23 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
     }
 
     override open func capacitorDidLoad() {
+        #if targetEnvironment(macCatalyst)
+        // On the Mac the window's title bar sits over the top of the content. Host the web view in a
+        // container and pin its top to the safe area, so the page starts below the title bar.
+        if let wv = webView, view === wv {
+            let box = UIView(frame: wv.frame)
+            box.backgroundColor = UIColor(red: 0x14 / 255.0, green: 0x1a / 255.0, blue: 0x3c / 255.0, alpha: 1)
+            view = box
+            box.addSubview(wv)
+            wv.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                wv.topAnchor.constraint(equalTo: box.safeAreaLayoutGuide.topAnchor),
+                wv.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+                wv.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                wv.trailingAnchor.constraint(equalTo: box.trailingAnchor)
+            ])
+        }
+        #endif
         // WebKit recreates its content view lazily; keep our interaction in charge.
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.installDrop() }
         installDrop()
