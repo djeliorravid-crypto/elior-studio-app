@@ -35,6 +35,14 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         } catch {}
         application.beginReceivingRemoteControlEvents()
         epDiag("launch build=" + ((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "?"))
+        // The window and our view controller are created here in code (Info.plist has no UIMainStoryboardFile):
+        // the storyboard route kept falling back to Capacitor's plain CAPBridgeViewController.
+        if !(window?.rootViewController is ProjectsViewController) {
+            let w = window ?? UIWindow(frame: UIScreen.main.bounds)
+            w.rootViewController = ProjectsViewController()
+            window = w
+            w.makeKeyAndVisible()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController }.first ?? self.window?.rootViewController
             epDiag("root=" + (root.map { String(describing: type(of: $0)) } ?? "nil"))
