@@ -745,6 +745,12 @@ final class MenuBarExtra: NSObject {
 
     // ── stay alive after the last window closes (the menu-bar icon stays and reopens the window) ──
     static func keepRunningWithoutWindows() {
+        // macOS quietly terminates window-less apps ("automatic"/"sudden" termination) — opt out, so the
+        // menu-bar icon keeps working after the last window is closed.
+        let pi = ProcessInfo.processInfo
+        if pi.responds(to: NSSelectorFromString("disableAutomaticTermination:")) { _ = pi.perform(NSSelectorFromString("disableAutomaticTermination:"), with: "Elior Projects menu bar") }
+        if pi.responds(to: NSSelectorFromString("disableSuddenTermination")) { _ = pi.perform(NSSelectorFromString("disableSuddenTermination")) }
+        epDiag("keepAlive: automatic/sudden termination disabled")
         guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
               let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
               let del = app.value(forKey: "delegate") as? NSObject else { epDiag("keepAlive: no app delegate"); return }

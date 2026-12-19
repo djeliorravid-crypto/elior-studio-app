@@ -184,7 +184,7 @@ jobs:
           cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift; cp ios-src/SceneDelegate.swift ios/App/App/SceneDelegate.swift
           P=ios/App/App/Info.plist
           pb() { /usr/libexec/PlistBuddy -c "$1" "$P" 2>/dev/null || true; }
-          pb "Delete :CFBundleDisplayName"; pb "Add :CFBundleDisplayName string Elior Projects"; pb "Delete :CFBundleName"; pb "Add :CFBundleName string Elior Projects"; bash ios-src/scene-plist.sh; pb "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true"
+          pb "Delete :CFBundleDisplayName"; pb "Add :CFBundleDisplayName string Elior Projects"; pb "Delete :CFBundleName"; pb "Add :CFBundleName string Elior Projects"; bash ios-src/scene-plist.sh; pb "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true"; pb "Add :NSSupportsAutomaticTermination bool false"; pb "Add :NSSupportsSuddenTermination bool false"
           pb "Delete :UIBackgroundModes"; pb "Add :UIBackgroundModes array"; pb "Add :UIBackgroundModes:0 string audio"
           pb "Delete :ITSAppUsesNonExemptEncryption"; pb "Add :ITSAppUsesNonExemptEncryption bool false"
           pb "Delete :NSPhotoLibraryUsageDescription"; pb "Add :NSPhotoLibraryUsageDescription string 'כדי להעלות קבצים ותמונות.'"
