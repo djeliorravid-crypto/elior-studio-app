@@ -77,6 +77,9 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         // Push bridge. NOTE: Capacitor replaces the configuration's userContentController after
         // webViewConfiguration(for:), so it must be added here, on the web view's live controller.
         // capacitorDidLoad runs before the first page load, so the page sees it from the start, on every host.
+        // Capacitor's NotificationRouter takes the notification delegate by default and shows nothing while the app
+        // is open; give it back to our AppDelegate (banner + sound + list in the foreground).
+        if let d = UIApplication.shared.delegate as? UNUserNotificationCenterDelegate { UNUserNotificationCenter.current().delegate = d }
         if #available(iOS 16.4, *) { webView?.isInspectable = true }   // Safari ▸ Develop can inspect the app's page
         if let ucc = webView?.configuration.userContentController {
             ucc.removeScriptMessageHandler(forName: "push", contentWorld: .page)
@@ -184,7 +187,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         pushDeadline?.invalidate()
         let r: [String: Any] = ["ok": true, "token": token, "environment": pushEnv, "platform": ProjectsViewController.plat]
         pushReplies.forEach { $0(r) }; pushReplies.removeAll()
-        webView?.evaluateJavaScript("window.studioNativePushToken && window.studioNativePushToken('\(token)','\(pushEnv)','\(ProjectsViewController.plat)'); window.dispatchEvent(new CustomEvent('studio-native-push',{detail:{ok:true,token:'\(token)',environment:'\(pushEnv)'}})); true", completionHandler: nil)
+        webView?.evaluateJavaScript("window.studioNativePushToken && window.studioNativePushToken('\(token)','\(pushEnv)','\(Bundle.main.bundleIdentifier ?? "")'); window.dispatchEvent(new CustomEvent('studio-native-push',{detail:{ok:true,token:'\(token)',environment:'\(pushEnv)'}})); true", completionHandler: nil)
     }
     // Keep the platform's copy of this device's token current: whenever notifications are allowed and the
     // platform page is loaded, hand it the live token once per page load (not only when the button is pressed).
@@ -203,8 +206,8 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         }
         guard pushAllowed, let wv = webView, let host = wv.url?.host, !host.hasSuffix("github.io"), !wv.isLoading,
               let token = UserDefaults.standard.string(forKey: "ep_push_token") else { return }
-        let plat = ProjectsViewController.plat
-        wv.evaluateJavaScript("(function(){if(window.__epTok==='\(token)'||!window.studioNativePushToken)return 'skip';window.__epTok='\(token)';window.studioNativePushToken('\(token)','\(pushEnv)','\(plat)');return 'sent';})()") { r, _ in
+        let plat = ProjectsViewController.plat, topic = Bundle.main.bundleIdentifier ?? ""
+        wv.evaluateJavaScript("(function(){if(window.__epTok==='\(token)'||!window.studioNativePushToken)return 'skip';window.__epTok='\(token)';window.studioNativePushToken('\(token)','\(pushEnv)','\(topic)');return 'sent';})()") { r, _ in
             if (r as? String) == "sent" { epDiag("token synced to page (\(plat), …\(token.suffix(4)))") }
         }
     }

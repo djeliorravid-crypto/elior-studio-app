@@ -22,6 +22,7 @@
     "contentInset": "never",
     "backgroundColor": "#141a3c",
     "allowsLinkPreview": false,
-    "scrollEnabled": true
+    "scrollEnabled": true,
+    "handleApplicationNotifications": false
   }
 }
