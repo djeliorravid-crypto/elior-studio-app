@@ -204,14 +204,23 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
 
     // MARK: notification tap → open the song
     private func openPendingURL() {
+        // only the window that is actually on screen (a closed window's controller can linger a while)
+        guard let st = view.window?.windowScene?.activationState, st == .foregroundActive || st == .foregroundInactive else { return }
         guard let wv = webView, let u = UserDefaults.standard.string(forKey: "ep_pending_url") else { return }
-        guard let host = wv.url?.host, !host.hasSuffix("github.io") else { return }   // wait until the platform page is up
+        guard let host = wv.url?.host, !host.hasSuffix("github.io"), !wv.isLoading else { return }   // wait until the platform page is up
         UserDefaults.standard.removeObject(forKey: "ep_pending_url")
         // only same-site paths or the platform's own hosts
         let ok = u.hasPrefix("/") || u.contains("eliorprojects.com") || u.contains("eliorravid.com") || u.contains("up.railway.app")
         guard ok else { return }
-        let esc = u.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "")
-        wv.evaluateJavaScript("location.href = new URL('\(esc)', location.origin).href; true", completionHandler: nil)
+        guard let d = try? JSONSerialization.data(withJSONObject: [u]), let arr = String(data: d, encoding: .utf8) else { return }
+        // prefer the page's own functions (no reload); otherwise navigate to the URL
+        wv.evaluateJavaScript("""
+        (function(u){var p=new URL(u,location.origin),s=p.searchParams;
+        if(s.get('new')&&window.studioNew){window.studioNew(s.get('new'));return 'fn';}
+        if(s.get('view')==='updates'&&window.studioOpenUpdates){window.studioOpenUpdates();return 'fn';}
+        if(s.get('q')&&window.studioSearch){window.studioSearch(s.get('q'));return 'fn';}
+        location.href=p.href;return 'nav';})(\(arr)[0])
+        """) { r, _ in epDiag("pending open " + ((r as? String) ?? "?")) }
     }
 
     private func installDrop() {
@@ -659,17 +668,7 @@ final class MenuBarExtra: NSObject {
             self.showResults([Hit(type: "song", title: "a", subtitle: "s", url: "/studio"), Hit(type: "artist", title: "b", subtitle: "", url: "/studio")])
             epDiag("selftest result rows=\(self.resultItems.count)")
             self.showResults([])
-            // close the window the way the red button does (NSWindow performClose:)
-            if let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
-               let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
-               let ws = app.value(forKey: "windows") as? [NSObject] {
-                var n = 0
-                for w in ws where (w.value(forKey: "visible") as? Bool) == true && w.responds(to: NSSelectorFromString("performClose:")) {
-                    if NSStringFromClass(type(of: w)).contains("StatusBar") || NSStringFromClass(type(of: w)).contains("Menu") { continue }
-                    _ = w.perform(NSSelectorFromString("performClose:"), with: nil); n += 1
-                }
-                epDiag("selftest closed \(n) window(s)")
-            }
+            MenuBarExtra.closeAllWindows()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
             epDiag("selftest after-close alive=yes windows=" + wins() + " vcAlive=" + (self.vc != nil ? "yes" : "no") + " statusItem=" + (self.statusItem != nil ? "yes" : "no"))
@@ -677,11 +676,38 @@ final class MenuBarExtra: NSObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
             epDiag("selftest after-reopen windows=" + wins())
-            self.vc?.webView?.evaluateJavaScript("location.host+'|push='+!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.push)") { r, _ in
+            self.vc?.webView?.evaluateJavaScript("location.host+'|push='+!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.push)+'|studioNew='+(typeof window.studioNew)+'|studioOpenUpdates='+(typeof window.studioOpenUpdates)+'|studioSearch='+(typeof window.studioSearch)") { r, _ in
                 epDiag("selftest page " + ((r as? String) ?? "nil"))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
             }
         }
+        // each action with the window OPEN: report where the page went (test runner, not signed in)
+        let acts: [(String, () -> Void)] = [("song", { self.newSong(nil) }), ("version", { self.newVersion(nil) }), ("album", { self.newAlbum(nil) }), ("artist", { self.newArtist(nil) }), ("updates", { self.openUpdates(nil) })]
+        for (i, a) in acts.enumerated() {
+            let at = 46.0 + Double(i) * 8
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) { a.1() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + at + 6) {
+                let u = self.vc?.webView?.url; epDiag("selftest action \(a.0) open-window → " + (u?.path ?? "") + "?" + (u?.query ?? ""))
+            }
+        }
+        // one action with the window CLOSED: close, choose "album", the new window should land on it
+        DispatchQueue.main.asyncAfter(deadline: .now() + 88) { MenuBarExtra.closeAllWindows() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 94) { self.newAlbum(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 118) {
+            let u = self.vc?.webView?.url; epDiag("selftest action album closed-window → " + (u?.path ?? "") + "?" + (u?.query ?? "") + " windows=" + wins())
+            exit(0)
+        }
+    }
+
+    static func closeAllWindows() {
+        guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+              let ws = app.value(forKey: "windows") as? [NSObject] else { return }
+        var n = 0
+        for w in ws where (w.value(forKey: "visible") as? Bool) == true && w.responds(to: NSSelectorFromString("performClose:")) {
+            let c = NSStringFromClass(type(of: w)); if c.contains("StatusBar") || c.contains("Menu") { continue }
+            _ = w.perform(NSSelectorFromString("performClose:"), with: nil); n += 1
+        }
+        epDiag("selftest closed \(n) window(s)")
     }
 
     // ── stay alive after the last window closes (the menu-bar icon stays and reopens the window) ──
