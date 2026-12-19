@@ -36,8 +36,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         application.beginReceivingRemoteControlEvents()
         epDiag("launch build=" + ((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "?"))
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            let wins = UIApplication.shared.connectedScenes.flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
-            epDiag("windows=\(wins.count) roots=" + wins.map { w in w.rootViewController.map { String(describing: type(of: $0)) } ?? "nil" }.joined(separator: ",") + " key=" + (self.window?.rootViewController.map { String(describing: type(of: $0)) } ?? "nil") + " notifDelegate=" + (UNUserNotificationCenter.current().delegate.map { String(describing: type(of: $0)) } ?? "nil"))
+            let wins: [UIWindow] = UIApplication.shared.connectedScenes.flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
+            var roots: [String] = []
+            for w in wins { roots.append(w.rootViewController.map { String(describing: type(of: $0)) } ?? "nil") }
+            let key: String = self.window?.rootViewController.map { String(describing: type(of: $0)) } ?? "nil"
+            let nd: String = UNUserNotificationCenter.current().delegate.map { String(describing: type(of: $0)) } ?? "nil"
+            epDiag("windows=\(wins.count) roots=" + roots.joined(separator: ",") + " key=" + key + " notifDelegate=" + nd)
         }
 
         // permission is asked when the page requests it (window.webkit.messageHandlers.push → {action:'register'})
