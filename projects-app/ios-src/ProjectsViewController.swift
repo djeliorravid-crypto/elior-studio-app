@@ -15,23 +15,16 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
     private var dropInteraction: UIDropInteraction?
     private var timer: Timer?
 
-    // The push bridge must exist BEFORE the first page loads, or the page never sees it and hides its
-    // "enable notifications" button. Installing it in the web view's configuration guarantees that,
-    // and a tiny script tells the page up front that native push is available.
-    override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
-        let c = super.webViewConfiguration(for: instanceConfiguration)
-        // reply-capable handler: postMessage(...) returns a promise with {ok, token, environment} or {ok:false, reason}
-        c.userContentController.addScriptMessageHandler(PushMessageProxy(owner: self), contentWorld: .page, name: "push")
-        #if targetEnvironment(macCatalyst)
-        let plat = "mac"
-        #else
-        let plat = "ios"
-        #endif
-        c.userContentController.addUserScript(WKUserScript(source: "window.studioNativePush={available:true,platform:'\(plat)'};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        return c
-    }
-
     override open func capacitorDidLoad() {
+        // Push bridge. NOTE: Capacitor replaces the configuration's userContentController after
+        // webViewConfiguration(for:), so it must be added here, on the web view's live controller.
+        // capacitorDidLoad runs before the first page load, so the page sees it from the start, on every host.
+        if #available(iOS 16.4, *) { webView?.isInspectable = true }   // Safari ▸ Develop can inspect the app's page
+        if let ucc = webView?.configuration.userContentController {
+            ucc.removeScriptMessageHandler(forName: "push", contentWorld: .page)
+            ucc.addScriptMessageHandler(PushMessageProxy(owner: self), contentWorld: .page, name: "push")
+            ucc.addUserScript(WKUserScript(source: "window.studioNativePush={available:true,platform:'\(ProjectsViewController.plat)'};", injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
         #if targetEnvironment(macCatalyst)
         // On the Mac the window's title bar sits over the top of the content. Host the web view in a
         // container and pin its top to the safe area, so the page starts below the title bar.
