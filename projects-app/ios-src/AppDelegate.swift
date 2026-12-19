@@ -63,6 +63,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         NotificationCenter.default.post(name: .epPushError, object: nil)
     }
 
+    func applicationWillTerminate(_ application: UIApplication) { epDiag("app will terminate") }
+
     // show banners while the app is open too
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])

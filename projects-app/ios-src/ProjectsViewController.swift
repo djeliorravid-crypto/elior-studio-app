@@ -616,6 +616,7 @@ final class MenuBarExtra: NSObject {
     }
     func openWindow() {
         let app = UIApplication.shared
+        epDiag("openWindow scenes=\(app.connectedScenes.count) states=" + app.connectedScenes.map { "\($0.activationState.rawValue)" }.joined(separator: ","))
         if let ws = app.connectedScenes.first(where: { $0 is UIWindowScene }) {
             app.requestSceneSessionActivation(ws.session, userActivity: nil, options: nil, errorHandler: nil)
         } else {
@@ -691,7 +692,9 @@ final class MenuBarExtra: NSObject {
         }
         // one action with the window CLOSED: close, choose "album", the new window should land on it
         DispatchQueue.main.asyncAfter(deadline: .now() + 88) { MenuBarExtra.closeAllWindows() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 92) { epDiag("selftest 2nd close: alive windows=" + wins()) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 94) { self.newAlbum(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 100) { epDiag("selftest after album: windows=" + wins()) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 118) {
             let u = self.vc?.webView?.url; epDiag("selftest action album closed-window → " + (u?.path ?? "") + "?" + (u?.query ?? "") + " windows=" + wins())
             exit(0)
