@@ -212,16 +212,44 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
 
 #if targetEnvironment(macCatalyst)
 // ── Mac menu-bar icon (Mac Catalyst build only) ─────────────────────────
-// A sound-wave icon by the clock with: אמן חדש · שיר חדש · אלבום חדש · פתיחת Elior Projects.
-// Catalyst can't import AppKit, so NSStatusBar / NSMenu are driven through the
-// Objective-C runtime. Each item brings the app forward and asks the page to
-// open the matching "new" form: window.studioNew(kind) if the page has it,
-// otherwise /studio?new=<kind>.
+// "EP" by the clock (template image: follows light/dark), with a small red dot when there are new updates.
+// Clicking it opens a menu whose first row is a search field that already has the focus:
+//   [ search song or album ] · שיר חדש… · גרסה חדשה… · אלבום חדש… · אמן חדש… · ── · הערות ועדכונים (N)
+// Catalyst can't import AppKit, so NSStatusBar / NSMenu / NSSearchField are driven through the
+// Objective-C runtime. Page hooks (each with a URL fallback):
+//   window.studioSearch(q)        else /studio?q=<q>
+//   window.studioNew(kind)        else /studio?new=<kind>   (song | version | album | artist)
+//   window.studioOpenUpdates()    else /studio?view=updates
+//   unread count: window.studioUnreadCount() (number), polled every 30 s and when the menu opens
 final class MenuBarExtra: NSObject {
     static let shared = MenuBarExtra()
     weak var vc: ProjectsViewController?
     private var statusItem: NSObject?
+    private var button: NSObject?
     private var menu: NSObject?
+    private var field: NSObject?
+    private var notesItem: NSObject?
+    private var unread = 0
+    private var lastIconKey = ""
+    private var poll: Timer?
+
+    private typealias FrameInit = @convention(c) (AnyObject, Selector, CGRect) -> Unmanaged<AnyObject>
+    private typealias SetSel = @convention(c) (AnyObject, Selector, Selector) -> Void
+    private typealias SetSize = @convention(c) (AnyObject, Selector, CGSize) -> Void
+    private typealias SetInt = @convention(c) (AnyObject, Selector, Int) -> Void
+
+    private func make(_ cls: String, frame: CGRect) -> NSObject? {
+        guard let c = NSClassFromString(cls) as? NSObject.Type,
+              let a = c.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject else { return nil }
+        let sel = NSSelectorFromString("initWithFrame:")
+        let f = unsafeBitCast(a.method(for: sel), to: FrameInit.self)
+        return f(a, sel, frame).takeRetainedValue() as? NSObject
+    }
+    private func setAction(_ o: NSObject, _ action: String) {
+        let s = NSSelectorFromString("setAction:")
+        unsafeBitCast(o.method(for: s), to: SetSel.self)(o, s, NSSelectorFromString(action))
+        o.setValue(self, forKey: "target")
+    }
 
     func install(vc: ProjectsViewController) {
         self.vc = vc
@@ -233,20 +261,31 @@ final class MenuBarExtra: NSObject {
         let makeItem = unsafeBitCast(bar.method(for: lenSel), to: StatusItemFn.self)
         guard let item = makeItem(bar, lenSel, -1).takeUnretainedValue() as? NSObject else { return }
         statusItem = item
-        if let button = item.value(forKey: "button") as? NSObject {
-            if let imgCls = NSClassFromString("NSImage") as? NSObject.Type,
-               let img = imgCls.perform(NSSelectorFromString("imageWithSystemSymbolName:accessibilityDescription:"), with: "waveform", with: "Elior Projects")?.takeUnretainedValue() as? NSObject {
-                img.setValue(true, forKey: "template")
-                button.setValue(img, forKey: "image")
-            } else {
-                button.setValue("EP", forKey: "title")
-            }
-        }
+        button = item.value(forKey: "button") as? NSObject
+        updateIcon()
+
         guard let menuCls = NSClassFromString("NSMenu") as? NSObject.Type,
               let itemCls = NSClassFromString("NSMenuItem") as? NSObject.Type else { return }
         let m = menuCls.init()
-        let entries: [(String, String)] = [("אמן חדש", "newArtist:"), ("שיר חדש", "newSong:"), ("אלבום חדש", "newAlbum:"), ("-", ""), ("פתיחת Elior Projects", "openApp:")]
-        typealias SetActionFn = @convention(c) (AnyObject, Selector, Selector) -> Void
+        m.setValue(false, forKey: "autoenablesItems")
+        if m.responds(to: NSSelectorFromString("setUserInterfaceLayoutDirection:")) {
+            let s = NSSelectorFromString("setUserInterfaceLayoutDirection:")
+            unsafeBitCast(m.method(for: s), to: SetInt.self)(m, s, 1)   // right-to-left
+        }
+
+        // search row (custom view)
+        if let box = make("NSView", frame: CGRect(x: 0, y: 0, width: 250, height: 34)),
+           let sf = make("NSSearchField", frame: CGRect(x: 10, y: 5, width: 230, height: 24)) {
+            sf.setValue("חיפוש שיר או אלבום", forKey: "placeholderString")
+            sf.setValue(true, forKey: "sendsWholeSearchString")
+            setAction(sf, "doSearch:")
+            _ = box.perform(NSSelectorFromString("addSubview:"), with: sf)
+            let row = itemCls.init()
+            row.setValue(box, forKey: "view")
+            _ = m.perform(NSSelectorFromString("addItem:"), with: row)
+            field = sf
+        }
+        let entries: [(String, String)] = [("שיר חדש…", "newSong:"), ("גרסה חדשה…", "newVersion:"), ("אלבום חדש…", "newAlbum:"), ("אמן חדש…", "newArtist:"), ("-", ""), ("הערות ועדכונים", "openUpdates:")]
         for (title, action) in entries {
             let mi: NSObject
             if title == "-" {
@@ -255,20 +294,100 @@ final class MenuBarExtra: NSObject {
             } else {
                 mi = itemCls.init()
                 mi.setValue(title, forKey: "title")
-                let setAction = NSSelectorFromString("setAction:")
-                unsafeBitCast(mi.method(for: setAction), to: SetActionFn.self)(mi, setAction, NSSelectorFromString(action))
-                mi.setValue(self, forKey: "target")
+                setAction(mi, action)
+                if action == "openUpdates:" { notesItem = mi }
             }
             _ = m.perform(NSSelectorFromString("addItem:"), with: mi)
         }
+        m.setValue(self, forKey: "delegate")
         menu = m
         item.setValue(m, forKey: "menu")
+
+        poll = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshUnread() }
+        RunLoop.main.add(poll!, forMode: .common)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshUnread() }
     }
 
-    @objc func newArtist(_ sender: Any?) { go("artist") }
+    // NSMenuDelegate (found by selector)
+    @objc func menuWillOpen(_ m: AnyObject) {
+        field?.setValue("", forKey: "stringValue")
+        refreshUnread()
+        let t = Timer(timeInterval: 0.05, repeats: false) { [weak self] _ in
+            guard let f = self?.field, let w = f.value(forKey: "window") as? NSObject else { return }
+            _ = w.perform(NSSelectorFromString("makeFirstResponder:"), with: f)
+        }
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    // ── unread count → red dot + badge ──
+    private func refreshUnread() {
+        let js = "(function(){try{var n=window.studioUnreadCount?Number(window.studioUnreadCount()):0;return isFinite(n)&&n>0?Math.floor(n):0}catch(e){return 0}})()"
+        vc?.webView?.evaluateJavaScript(js) { [weak self] r, _ in
+            guard let self = self else { return }
+            self.unread = (r as? NSNumber)?.intValue ?? 0
+            self.updateIcon(); self.updateBadge()
+        }
+    }
+    private func updateBadge() {
+        guard let mi = notesItem else { return }
+        if let bc = NSClassFromString("NSMenuItemBadge") as? NSObject.Type, mi.responds(to: NSSelectorFromString("setBadge:")) {
+            if unread > 0, let a = bc.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject {
+                typealias CountInit = @convention(c) (AnyObject, Selector, Int) -> Unmanaged<AnyObject>
+                let s = NSSelectorFromString("initWithCount:")
+                let b = unsafeBitCast(a.method(for: s), to: CountInit.self)(a, s, unread).takeRetainedValue()
+                _ = mi.perform(NSSelectorFromString("setBadge:"), with: b)
+            } else { _ = mi.perform(NSSelectorFromString("setBadge:"), with: nil) }
+            mi.setValue("הערות ועדכונים", forKey: "title")
+        } else {
+            mi.setValue(unread > 0 ? "הערות ועדכונים  (\(unread))" : "הערות ועדכונים", forKey: "title")
+        }
+    }
+    private func updateIcon() {
+        guard let button = button else { return }
+        let dark = ((button.value(forKeyPath: "effectiveAppearance.name") as? String) ?? "").contains("Dark")
+        let key = unread > 0 ? (dark ? "dot-d" : "dot-l") : "plain"
+        if key == lastIconKey { return }
+        lastIconKey = key
+        let size = CGSize(width: 22, height: 16)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 2
+        let png = UIGraphicsImageRenderer(size: size, format: fmt).pngData { _ in
+            let color: UIColor = unread > 0 ? (dark ? .white : .black) : .black
+            let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12.5, weight: .bold), .foregroundColor: color, .kern: -0.4]
+            let s = NSAttributedString(string: "EP", attributes: attrs)
+            let w = s.size()
+            s.draw(at: CGPoint(x: (size.width - w.width) / 2 - (unread > 0 ? 1.5 : 0), y: (size.height - w.height) / 2))
+            if unread > 0 {
+                UIColor(red: 1, green: 0.353, blue: 0.373, alpha: 1).setFill()
+                UIBezierPath(ovalIn: CGRect(x: size.width - 5.5, y: 0.5, width: 5, height: 5)).fill()
+            }
+        }
+        guard let imgCls = NSClassFromString("NSImage") as? NSObject.Type,
+              let a = imgCls.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject,
+              let img = a.perform(NSSelectorFromString("initWithData:"), with: png)?.takeRetainedValue() as? NSObject else {
+            button.setValue("EP", forKey: "title"); return
+        }
+        let ss = NSSelectorFromString("setSize:")
+        unsafeBitCast(img.method(for: ss), to: SetSize.self)(img, ss, size)
+        img.setValue(unread == 0, forKey: "template")   // template = follows light/dark; with the red dot we draw the right color ourselves
+        button.setValue(img, forKey: "image")
+    }
+
+    // ── actions ──
+    @objc func doSearch(_ sender: Any?) {
+        let q = ((field?.value(forKey: "stringValue") as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = menu?.perform(NSSelectorFromString("cancelTracking"))
+        guard !q.isEmpty, let data = try? JSONSerialization.data(withJSONObject: [q]), let arr = String(data: data, encoding: .utf8) else { return }
+        activate()
+        run("(function(q){if(window.studioSearch){window.studioSearch(q);}else{location.href=location.origin+'/studio?q='+encodeURIComponent(q);}})(\(arr)[0]);true")
+    }
     @objc func newSong(_ sender: Any?) { go("song") }
+    @objc func newVersion(_ sender: Any?) { go("version") }
     @objc func newAlbum(_ sender: Any?) { go("album") }
-    @objc func openApp(_ sender: Any?) { activate() }
+    @objc func newArtist(_ sender: Any?) { go("artist") }
+    @objc func openUpdates(_ sender: Any?) {
+        activate()
+        run("(function(){if(window.studioOpenUpdates){window.studioOpenUpdates();}else{location.href=location.origin+'/studio?view=updates';}})();true")
+    }
 
     private func activate() {
         guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
@@ -277,11 +396,10 @@ final class MenuBarExtra: NSObject {
         typealias ActivateFn = @convention(c) (AnyObject, Selector, Bool) -> Void
         unsafeBitCast(app.method(for: sel), to: ActivateFn.self)(app, sel, true)
     }
-
+    private func run(_ js: String) { vc?.webView?.evaluateJavaScript(js, completionHandler: nil) }
     private func go(_ kind: String) {
         activate()
-        let js = "(function(k){if(window.studioNew){window.studioNew(k);}else{location.href=location.origin+'/studio?new='+k;}})('\(kind)');true"
-        vc?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        run("(function(k){if(window.studioNew){window.studioNew(k);}else{location.href=location.origin+'/studio?new='+k;}})('\(kind)');true")
     }
 }
 #endif
