@@ -784,12 +784,15 @@ final class MenuBarExtra: NSObject {
         guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
               let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
               let ws = app.value(forKey: "windows") as? [NSObject] else { return }
-        var n = 0
+        var n = 0, names: [String] = []
         for w in ws where (w.value(forKey: "visible") as? Bool) == true && w.responds(to: NSSelectorFromString("performClose:")) {
-            let c = NSStringFromClass(type(of: w)); if c.contains("StatusBar") || c.contains("Menu") { continue }
+            let c = NSStringFromClass(type(of: w))
+            let dc = (w.value(forKey: "delegate") as? NSObject).map { NSStringFromClass(type(of: $0)) } ?? "-"
+            names.append(c + "/" + dc)
+            guard dc.contains("SceneWindowController") else { continue }   // only the app's main window(s), like the red button
             _ = w.perform(NSSelectorFromString("performClose:"), with: nil); n += 1
         }
-        epDiag("selftest closed \(n) window(s)")
+        epDiag("selftest closed \(n) window(s) of " + names.joined(separator: ", "))
     }
 
     // ── stay alive after the last window closes (the menu-bar icon stays and reopens the window) ──
