@@ -73,6 +73,7 @@ jobs:
           npx cap add ios --packagemanager CocoaPods
           cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift; cp ios-src/SceneDelegate.swift ios/App/App/SceneDelegate.swift
           bash ios-src/scene-plist.sh
+          /usr/libexec/PlistBuddy -c "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true" ios/App/App/Info.plist
           npx cap sync ios
           ruby ios-src/install-vc.rb
           ruby -e '
