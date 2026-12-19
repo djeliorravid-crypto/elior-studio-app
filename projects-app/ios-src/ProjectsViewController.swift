@@ -54,6 +54,10 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         installDrop()
         #if targetEnvironment(macCatalyst)
         MenuBarExtra.shared.install(vc: self)
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            if let s = self { MenuBarExtra.shared.install(vc: s) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in if let s = self { MenuBarExtra.shared.install(vc: s) } }
         #endif
         NotificationCenter.default.addObserver(forName: .epPushToken, object: nil, queue: .main) { [weak self] _ in self?.registerPush() }
         NotificationCenter.default.addObserver(forName: .epPushError, object: nil, queue: .main) { [weak self] _ in self?.pushFailed() }
@@ -278,6 +282,9 @@ final class MenuBarExtra: NSObject {
         let makeItem = unsafeBitCast(bar.method(for: lenSel), to: StatusItemFn.self)
         guard let item = makeItem(bar, lenSel, -1).takeUnretainedValue() as? NSObject else { return }
         statusItem = item
+        // a status item the user once dragged out stays hidden unless we say otherwise
+        if item.responds(to: NSSelectorFromString("setAutosaveName:")) { item.setValue("EliorProjectsMenu", forKey: "autosaveName") }
+        if item.responds(to: NSSelectorFromString("setVisible:")) { item.setValue(true, forKey: "visible") }
         button = item.value(forKey: "button") as? NSObject
         updateIcon()
 
