@@ -112,7 +112,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
             if let st = self?.webView?.configuration.websiteDataStore.httpCookieStore { MenuBarExtra.shared.refreshCookies(from: st) }
             #endif
             self?.diag["pushBridge"] = true
-            if let u = self?.webView?.url, let h = u.host, !h.hasSuffix("github.io"), let sc = u.scheme { UserDefaults.standard.set(sc + "://" + h, forKey: "ep_origin") }
+            if !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ep-origin=") }), let u = self?.webView?.url, let h = u.host, !h.hasSuffix("github.io"), let sc = u.scheme { UserDefaults.standard.set(sc + "://" + h, forKey: "ep_origin") }
         }
         installDrop()
         #if targetEnvironment(macCatalyst)
