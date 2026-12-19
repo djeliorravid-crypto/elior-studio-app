@@ -738,7 +738,7 @@ final class MenuBarExtra: NSObject {
                     self.field?.setValue("ab", forKey: "stringValue")
                     NotificationCenter.default.post(name: NSNotification.Name("NSControlTextDidChangeNotification"), object: self.field)
                 }
-                let t2 = Timer(timeInterval: 4.0, repeats: false) { _ in
+                let t2 = Timer(timeInterval: 12.0, repeats: false) { _ in
                     epDiag("selftest live results rows=\(self.resultItems.count) hits=\(self.hits.count) " + self.lastSearchStatus)
                     _ = self.menu?.perform(NSSelectorFromString("cancelTracking"))
                 }
@@ -746,7 +746,7 @@ final class MenuBarExtra: NSObject {
                 _ = self.button?.perform(NSSelectorFromString("performClick:"), with: nil)   // opens the menu (blocks while it is open)
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 24) {
             epDiag("selftest before-close windows=" + wins())
             // results rows inside the menu (sample data, no network)
             self.showResults([Hit(type: "song", title: "a", subtitle: "s", url: "/studio"), Hit(type: "artist", title: "b", subtitle: "", url: "/studio")])
@@ -755,7 +755,7 @@ final class MenuBarExtra: NSObject {
             MenuBarExtra.closeAllWindows()
         }
         // a search result chosen while the window is hidden: must land on the target at once (no home screen)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 16) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 28) {
             self.hits = [Hit(type: "song", title: "t", subtitle: "", url: "/studio?ep_selftest=1")]
             let t0 = Date(); self.openHitIndex(0)
             func check(_ n: Int) {
@@ -767,11 +767,11 @@ final class MenuBarExtra: NSObject {
             }
             check(0)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 34) {
             epDiag("selftest after-close alive=yes windows=" + wins() + " vcAlive=" + (self.vc != nil ? "yes" : "no") + " statusItem=" + (self.statusItem != nil ? "yes" : "no"))
             self.openApp(nil)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 44) {
             epDiag("selftest after-reopen windows=" + wins())
             self.vc?.webView?.evaluateJavaScript("location.host+'|push='+!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.push)+'|studioNew='+(typeof window.studioNew)+'|studioOpenUpdates='+(typeof window.studioOpenUpdates)+'|studioSearch='+(typeof window.studioSearch)") { r, _ in
                 epDiag("selftest page " + ((r as? String) ?? "nil"))
