@@ -126,7 +126,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         NotificationCenter.default.addObserver(forName: .epPushToken, object: nil, queue: .main) { [weak self] _ in self?.registerPush() }
         NotificationCenter.default.addObserver(forName: .epPushError, object: nil, queue: .main) { [weak self] _ in self?.pushFailed() }
         NotificationCenter.default.addObserver(forName: .epOpenURL, object: nil, queue: .main) { [weak self] _ in self?.openPendingURL() }
-        pushTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in self?.openPendingURL() }
+        pushTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.openPendingURL() }
     }
 
     // MARK: push — the page's contract: it posts {action:'register'} to messageHandlers.push;
@@ -230,6 +230,12 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         // only the window that is actually on screen (a closed window's controller can linger a while)
         guard let st = view.window?.windowScene?.activationState, st == .foregroundActive || st == .foregroundInactive else { return }
         guard let wv = webView, let u = UserDefaults.standard.string(forKey: "ep_pending_url") else { return }
+        if let host = wv.url?.host, host.hasSuffix("github.io"), u.hasPrefix("/"),
+           let o = UserDefaults.standard.string(forKey: "ep_origin"), !o.isEmpty, let target = URL(string: o + u) {
+            // still on the launcher: skip the home screen and open the target directly
+            UserDefaults.standard.removeObject(forKey: "ep_pending_url")
+            wv.load(URLRequest(url: target)); epDiag("pending open direct"); return
+        }
         guard let host = wv.url?.host, !host.hasSuffix("github.io"), !wv.isLoading else { return }   // wait until the platform page is up
         UserDefaults.standard.removeObject(forKey: "ep_pending_url")
         // only same-site paths or the platform's own hosts
@@ -644,6 +650,11 @@ final class MenuBarExtra: NSObject {
     private func perform(js: String?, path: String?) {
         activate()
         if hasWindow() { if let js = js { run(js) }; return }
+        // window hidden (closed with the red button): the page is still loaded — show it and act right away
+        if showHiddenWindow() {
+            if let js = js { run(js) }
+            return
+        }
         if let p = path { UserDefaults.standard.set(p, forKey: "ep_pending_url") }
         openWindow()
     }
@@ -742,6 +753,19 @@ final class MenuBarExtra: NSObject {
             epDiag("selftest result rows=\(self.resultItems.count)")
             self.showResults([])
             MenuBarExtra.closeAllWindows()
+        }
+        // a search result chosen while the window is hidden: must land on the target at once (no home screen)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 16) {
+            self.hits = [Hit(type: "song", title: "t", subtitle: "", url: "/studio?ep_selftest=1")]
+            let t0 = Date(); self.openHitIndex(0)
+            func check(_ n: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    let q = self.vc?.webView?.url?.query ?? ""
+                    if q.contains("ep_selftest=1") || n > 40 { epDiag(String(format: "selftest result-from-hidden landed=%@ after %.2fs", q.contains("ep_selftest=1") ? "yes" : "no", Date().timeIntervalSince(t0))) }
+                    else { check(n + 1) }
+                }
+            }
+            check(0)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
             epDiag("selftest after-close alive=yes windows=" + wins() + " vcAlive=" + (self.vc != nil ? "yes" : "no") + " statusItem=" + (self.statusItem != nil ? "yes" : "no"))
