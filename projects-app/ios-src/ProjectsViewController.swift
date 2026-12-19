@@ -109,6 +109,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
             #if targetEnvironment(macCatalyst)
             self?.updateTopPin()
             self?.diag["menuBar"] = MenuBarExtra.shared.status
+            if let st = self?.webView?.configuration.websiteDataStore.httpCookieStore { MenuBarExtra.shared.refreshCookies(from: st) }
             #endif
             self?.diag["pushBridge"] = true
             if let u = self?.webView?.url, let h = u.host, !h.hasSuffix("github.io"), let sc = u.scheme { UserDefaults.standard.set(sc + "://" + h, forKey: "ep_origin") }
@@ -373,8 +374,9 @@ final class MenuBarExtra: NSObject {
             row.setValue(box, forKey: "view")
             _ = m.perform(NSSelectorFromString("addItem:"), with: row)
             field = sf
+            NotificationCenter.default.addObserver(forName: NSNotification.Name("NSControlTextDidChangeNotification"), object: sf, queue: nil) { [weak self] _ in self?.searchChanged(nil) }
             // Enter in the field: open the first result, or the studio search for the text
-            NotificationCenter.default.addObserver(forName: NSNotification.Name("NSControlTextDidEndEditingNotification"), object: sf, queue: .main) { [weak self] n in
+            NotificationCenter.default.addObserver(forName: NSNotification.Name("NSControlTextDidEndEditingNotification"), object: sf, queue: nil) { [weak self] n in
                 if let mv = (n.userInfo?["NSTextMovement"] as? Int), mv == 0x10 { self?.doSearch(nil) }
             }
         }
@@ -475,40 +477,59 @@ final class MenuBarExtra: NSObject {
     private var resultItems: [NSObject] = []
     private var hits: [Hit] = []
     private var searchSeq = 0
+    // Everything below runs while the menu is open (event-tracking run-loop mode), so timers and callbacks
+    // are scheduled in .common modes, and the sign-in cookies are prepared ahead of time (no async cookie
+    // read while typing).
+    private var debounce: Timer?
+    var cookieHeader: [String: String] = [:]
+    var lastSearchStatus = "none"
+    private func onMain(_ f: @escaping () -> Void) { RunLoop.main.perform(inModes: [.common], block: f); CFRunLoopWakeUp(CFRunLoopGetMain()) }
     @objc func searchChanged(_ sender: Any?) {
         let q = ((field?.value(forKey: "stringValue") as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         searchSeq += 1; let seq = searchSeq
+        debounce?.invalidate()
         if q.count < 2 { showResults([]); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        let t = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
             guard let self = self, seq == self.searchSeq else { return }
             self.fetchHits(q) { list in if seq == self.searchSeq { self.showResults(list) } }
         }
+        RunLoop.main.add(t, forMode: .common); debounce = t
     }
-    private var origin: String { UserDefaults.standard.string(forKey: "ep_origin") ?? "https://www.eliorravid.com" }
-    // GET <origin>/api/studio/search?q=… with the app's own sign-in cookies → [{type,title,subtitle,url}]
+    var origin: String {
+        let o = UserDefaults.standard.string(forKey: "ep_origin") ?? ""
+        return o.isEmpty ? "https://www.eliorravid.com" : o
+    }
+    // refreshed every few seconds from the web view's own cookie store (called by the view controller)
+    func refreshCookies(from store: WKHTTPCookieStore) {
+        guard let host = URL(string: origin)?.host else { return }
+        store.getAllCookies { [weak self] cookies in
+            let mine = cookies.filter { c in let d = c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain; return host == d || host.hasSuffix("." + d) }
+            self?.cookieHeader = HTTPCookie.requestHeaderFields(with: mine)
+        }
+    }
+    // GET <origin>/api/studio/search?q=… with the app's own sign-in cookies → [{type,title,subtitle,url}] (or {results:[…]})
     private func fetchHits(_ q: String, done: @escaping ([Hit]) -> Void) {
         guard let base = URL(string: origin), var c = URLComponents(url: base.appendingPathComponent("/api/studio/search"), resolvingAgainstBaseURL: false) else { done([]); return }
         c.queryItems = [URLQueryItem(name: "q", value: q)]
         guard let url = c.url else { done([]); return }
-        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
-            var req = URLRequest(url: url, timeoutInterval: 6)
-            let mine = cookies.filter { url.host?.hasSuffix($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) == true }
-            HTTPCookie.requestHeaderFields(with: mine).forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            URLSession.shared.dataTask(with: req) { data, resp, _ in
-                var out: [Hit] = []
-                if (resp as? HTTPURLResponse)?.statusCode == 200, let data = data,
-                   let any = try? JSONSerialization.jsonObject(with: data),
-                   let arr = (any as? [[String: Any]]) ?? ((any as? [String: Any])?["results"] as? [[String: Any]]) {
-                    for d in arr.prefix(10) {
-                        let u = (d["url"] as? String) ?? ""
-                        guard !u.isEmpty else { continue }
-                        out.append(Hit(type: (d["type"] as? String) ?? "", title: (d["title"] as? String) ?? "", subtitle: (d["subtitle"] as? String) ?? "", url: u))
-                    }
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        cookieHeader.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpShouldHandleCookies = false
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            var out: [Hit] = []
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200, let data = data, let any = try? JSONSerialization.jsonObject(with: data),
+               let arr = (any as? [[String: Any]]) ?? ((any as? [String: Any])?["results"] as? [[String: Any]]) {
+                for d in arr.prefix(10) {
+                    let u = (d["url"] as? String) ?? ""
+                    guard !u.isEmpty else { continue }
+                    out.append(Hit(type: (d["type"] as? String) ?? "", title: (d["title"] as? String) ?? "", subtitle: (d["subtitle"] as? String) ?? "", url: u))
                 }
-                DispatchQueue.main.async { done(out) }
-            }.resume()
-        }
+            }
+            let status = "http=\(code) results=\(out.count) cookies=\(self?.cookieHeader.isEmpty == false ? "yes" : "no")" + (err != nil ? " err" : "")
+            self?.onMain { self?.lastSearchStatus = status; epDiag("search " + status); done(out) }
+        }.resume()
     }
     private func showResults(_ list: [Hit]) {
         guard let m = menu, let itemCls = NSClassFromString("NSMenuItem") as? NSObject.Type else { return }
@@ -612,6 +633,25 @@ final class MenuBarExtra: NSObject {
         func wins() -> String {
             let w = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.filter { !$0.isHidden }
             return "\(w.count) [" + w.map { $0.rootViewController.map { String(describing: type(of: $0)) } ?? "nil" }.joined(separator: ",") + "]"
+        }
+        // live search with the menu OPEN (event-tracking mode), against a local mock of /api/studio/search
+        if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ep-origin=") }) {
+            UserDefaults.standard.set(String(arg.dropFirst("--ep-origin=".count)), forKey: "ep_origin")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                self.cookieHeader = ["Cookie": "selftest=1"]
+                let t1 = Timer(timeInterval: 1.0, repeats: false) { _ in
+                    let isKey = (self.field?.value(forKey: "window") as? NSObject).flatMap { $0.value(forKey: "keyWindow") as? Bool } ?? false
+                    epDiag("selftest menu open, search window key=\(isKey)")
+                    self.field?.setValue("ab", forKey: "stringValue")
+                    NotificationCenter.default.post(name: NSNotification.Name("NSControlTextDidChangeNotification"), object: self.field)
+                }
+                let t2 = Timer(timeInterval: 4.0, repeats: false) { _ in
+                    epDiag("selftest live results rows=\(self.resultItems.count) hits=\(self.hits.count) " + self.lastSearchStatus)
+                    _ = self.menu?.perform(NSSelectorFromString("cancelTracking"))
+                }
+                RunLoop.main.add(t1, forMode: .common); RunLoop.main.add(t2, forMode: .common)
+                _ = self.button?.perform(NSSelectorFromString("performClick:"), with: nil)   // opens the menu (blocks while it is open)
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
             epDiag("selftest before-close windows=" + wins())

@@ -91,11 +91,24 @@ jobs:
       - name: Run the self-test
         run: |
           APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-maccatalyst/*.app | head -1); echo "app: $(basename "$APP")"
-          "$APP/Contents/MacOS/"* --ep-selftest > /tmp/mac.log 2>&1 &
+          cat > /tmp/mock.py <<'PY'
+          import http.server, json
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  print('mock request', self.path.split('?')[0], 'cookie=' + ('yes' if self.headers.get('Cookie') else 'no'), flush=True)
+                  b = json.dumps([{"type": "song", "title": "Test song", "subtitle": "x", "url": "/studio"}, {"type": "artist", "title": "Test artist", "subtitle": "", "url": "/studio"}]).encode()
+                  self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b)
+              def log_message(self, *a): pass
+          http.server.HTTPServer(('127.0.0.1', 8765), H).serve_forever()
+          PY
+          python3 /tmp/mock.py > /tmp/mock.log 2>&1 &
+          echo "live endpoint (no sign-in): $(curl -s -o /dev/null -w '%{http_code}' 'https://www.eliorravid.com/api/studio/search?q=ab')"
+          "$APP/Contents/MacOS/"* --ep-selftest --ep-origin=http://127.0.0.1:8765 > /tmp/mac.log 2>&1 &
           PID=$!
           for i in $(seq 1 60); do sleep 1; kill -0 $PID 2>/dev/null || break; done
           echo "app process after test: $(kill -0 $PID 2>/dev/null && echo running || echo exited)"
           kill $PID 2>/dev/null || true
           F=$(find ~/Library -name ep-diag.txt 2>/dev/null | head -1); echo "--- ep-diag ($([ -n "$F" ] && echo found || echo missing))"
           [ -n "$F" ] && cat "$F" | head -n 40
+          echo "--- mock server"; cat /tmp/mock.log | head -5
           grep -a "EP-DIAG" /tmp/mac.log | sed 's/^.*EP-DIAG/EP-DIAG/' | head -n 40 || true
