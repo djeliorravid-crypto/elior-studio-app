@@ -430,6 +430,7 @@ final class MenuBarExtra: NSObject {
         menu = m
         item.setValue(m, forKey: "menu")
         MenuBarExtra.keepRunningWithoutWindows()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MenuBarExtra.hideInsteadOfClose() }
         if !ProcessInfo.processInfo.arguments.contains("--ep-selftest") { registerLoginItemOnce() }
         selfTestIfAsked()
         status = "ok" + (item.responds(to: NSSelectorFromString("isVisible")) && (item.value(forKey: "visible") as? Bool) == false ? "-hidden" : "") + (button == nil ? "-nobutton" : "")
@@ -628,8 +629,17 @@ final class MenuBarExtra: NSObject {
     @objc func openApp(_ sender: Any?) { perform(js: nil, path: nil) }
 
     private func hasWindow() -> Bool {
-        guard let st = vc?.view.window?.windowScene?.activationState else { return false }
-        return st == .foregroundActive || st == .foregroundInactive
+        guard let st = vc?.view.window?.windowScene?.activationState, st == .foregroundActive || st == .foregroundInactive else { return false }
+        return anyVisibleAppWindow()
+    }
+    private func anyVisibleAppWindow() -> Bool {
+        guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+              let ws = app.value(forKey: "windows") as? [NSObject] else { return true }
+        return ws.contains { w in
+            let wc = NSStringFromClass(type(of: w))
+            return !wc.contains("StatusBar") && !wc.contains("Menu") && (w.value(forKey: "visible") as? Bool) == true && (w.value(forKey: "delegate") as? NSObject).map { MenuBarExtra.hideClasses.contains(NSStringFromClass(object_getClass($0)!)) } == true
+        }
     }
     private func perform(js: String?, path: String?) {
         activate()
@@ -637,7 +647,46 @@ final class MenuBarExtra: NSObject {
         if let p = path { UserDefaults.standard.set(p, forKey: "ep_pending_url") }
         openWindow()
     }
+    // Closing the window (red button / ⌘W) hides it instead of destroying it: the studio stays loaded and
+    // comes back instantly from the menu-bar icon or the Dock. ⌘Q still quits (it does not go through here).
+    private static var hideClasses = Set<String>()
+    static func hideInsteadOfClose() {
+        guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+              let ws = app.value(forKey: "windows") as? [NSObject] else { return }
+        let sel = NSSelectorFromString("windowShouldClose:")
+        for w in ws {
+            let wc = NSStringFromClass(type(of: w)); if wc.contains("StatusBar") || wc.contains("Menu") { continue }
+            guard let d = w.value(forKey: "delegate") as? NSObject, let cls: AnyClass = object_getClass(d) else { continue }
+            let name = NSStringFromClass(cls); if hideClasses.contains(name) { continue }
+            let block: @convention(block) (AnyObject, AnyObject?) -> Bool = { _, sender in
+                if let win = sender as? NSObject { _ = win.perform(NSSelectorFromString("orderOut:"), with: nil) }
+                epDiag("window hidden instead of closed")
+                return false
+            }
+            let imp = imp_implementationWithBlock(block)
+            if class_getInstanceMethod(cls, sel) != nil { class_replaceMethod(cls, sel, imp, "c@:@") } else { class_addMethod(cls, sel, imp, "c@:@") }
+            hideClasses.insert(name)
+            epDiag("hide-on-close installed on " + name)
+        }
+    }
+    private func showHiddenWindow() -> Bool {
+        guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+              let ws = app.value(forKey: "windows") as? [NSObject] else { return false }
+        for w in ws {
+            let wc = NSStringFromClass(type(of: w)); if wc.contains("StatusBar") || wc.contains("Menu") || wc.contains("Popup") { continue }
+            guard (w.value(forKey: "visible") as? Bool) == false, w.value(forKey: "delegate") != nil,
+                  let d = w.value(forKey: "delegate") as? NSObject, let cls: AnyClass = object_getClass(d), MenuBarExtra.hideClasses.contains(NSStringFromClass(cls)) else { continue }
+            _ = w.perform(NSSelectorFromString("makeKeyAndOrderFront:"), with: nil)
+            epDiag("hidden window shown")
+            return true
+        }
+        return false
+    }
     func openWindow() {
+        activate()
+        if showHiddenWindow() { return }
         let app = UIApplication.shared
         epDiag("openWindow scenes=\(app.connectedScenes.count) states=" + app.connectedScenes.map { "\($0.activationState.rawValue)" }.joined(separator: ","))
         if let ws = app.connectedScenes.first(where: { $0 is UIWindowScene }) {

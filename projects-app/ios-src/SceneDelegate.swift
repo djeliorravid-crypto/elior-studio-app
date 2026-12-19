@@ -14,6 +14,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         (UIApplication.shared.delegate as? AppDelegate)?.window = w
         w.makeKeyAndVisible()
         epDiag("scene window created")
+        #if targetEnvironment(macCatalyst)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MenuBarExtra.hideInsteadOfClose() }
+        #endif
     }
     func sceneDidDisconnect(_ scene: UIScene) { epDiag("scene disconnected") }
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

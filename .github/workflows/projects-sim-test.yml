@@ -107,6 +107,9 @@ jobs:
           echo "live endpoint (no sign-in): $(curl -s -o /dev/null -w '%{http_code}' 'https://www.eliorravid.com/api/studio/search?q=ab')"
           "$APP/Contents/MacOS/"* --ep-selftest --ep-origin=http://127.0.0.1:8765 > /tmp/mac.log 2>&1 &
           PID=$!
+          # screenshot the real EP menu while the self-test holds it open (after it typed into the search)
+          for i in $(seq 1 60); do sleep 1; F=$(find ~/Library -name ep-diag.txt 2>/dev/null | head -1); [ -n "$F" ] && grep -q "selftest menu open" "$F" && break; done
+          sleep 2.5; mkdir -p /tmp/shots; screencapture -x /tmp/shots/menu-open.png 2>/dev/null || echo "screencapture failed"
           for i in $(seq 1 150); do sleep 1; kill -0 $PID 2>/dev/null || break; done
           echo "app process after test: $(kill -0 $PID 2>/dev/null && echo running || echo exited)"
           kill $PID 2>/dev/null || true
@@ -127,3 +130,10 @@ jobs:
           PY
           else echo "--- no crash report"; fi
           grep -a "EP-DIAG" /tmp/mac.log | sed 's/^.*EP-DIAG/EP-DIAG/' | head -n 40 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-menu-shots
+          path: /tmp/shots
+          if-no-files-found: ignore
+          retention-days: 3
