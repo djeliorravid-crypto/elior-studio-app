@@ -52,7 +52,28 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
     }
     private var timer: Timer?
 
+    // Build marker in the user agent ("EliorProjects/<build>") so the server can see which build is running.
+    override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let c = super.webViewConfiguration(for: instanceConfiguration)
+        let b = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+        c.applicationNameForUserAgent = ((c.applicationNameForUserAgent ?? "") + " EliorProjects/" + b).trimmingCharacters(in: .whitespaces)
+        return c
+    }
+
+    private var diagChecks = 0
+    private func logBridgeCheck() {
+        // EP-DIAG lines: host + whether the bridge is visible to the page (no personal data)
+        webView?.evaluateJavaScript("location.host+'|push='+!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.push)+'|flag='+(typeof window.studioNativePush)+'|cap='+!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.bridge)") { r, e in
+            NSLog("EP-DIAG check %@", (r as? String) ?? (e?.localizedDescription ?? "nil"))
+        }
+    }
+
     override open func capacitorDidLoad() {
+        NSLog("EP-DIAG capacitorDidLoad class=%@ webView=%@", String(describing: type(of: self)), webView == nil ? "nil" : "ok")
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
+            guard let s = self else { t.invalidate(); return }
+            s.diagChecks += 1; s.logBridgeCheck(); if s.diagChecks >= 12 { t.invalidate() }
+        }
         // Push bridge. NOTE: Capacitor replaces the configuration's userContentController after
         // webViewConfiguration(for:), so it must be added here, on the web view's live controller.
         // capacitorDidLoad runs before the first page load, so the page sees it from the start, on every host.
@@ -61,7 +82,8 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
             ucc.removeScriptMessageHandler(forName: "push", contentWorld: .page)
             ucc.addScriptMessageHandler(PushMessageProxy(owner: self), contentWorld: .page, name: "push")
             ucc.addUserScript(WKUserScript(source: "window.studioNativePush={available:true,platform:'\(ProjectsViewController.plat)'};", injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
-        }
+            NSLog("EP-DIAG push bridge registered")
+        } else { NSLog("EP-DIAG no userContentController") }
         #if targetEnvironment(macCatalyst)
         // On the Mac the window's title bar sits over the top of the content. Host the web view in a
         // container and pin its top to the safe area, so the page starts below the title bar.

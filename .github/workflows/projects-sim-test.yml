@@ -1,0 +1,47 @@
+# Elior Projects: build for the iOS Simulator (no signing), run it, and print the app's EP-DIAG log lines:
+# whether ProjectsViewController is used and whether the page sees the push bridge. No personal data.
+name: Elior Projects — simulator check
+on: workflow_dispatch
+jobs:
+  sim:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: projects-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+      - name: Capacitor iOS project (same as the TestFlight build)
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add ios
+          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift
+          npx cap sync ios
+          gem list -i xcodeproj || gem install xcodeproj --no-document
+          ruby ios-src/install-vc.rb
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          cd ios/App
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|\*\* BUILD" | head -n 30
+      - name: Run and read the app log
+        run: |
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1); echo "app: $(basename "$APP")"
+          plutil -p "$APP/Info.plist" | grep -E "CFBundleName|CFBundleExecutable" || true
+          strings "$APP/Base.lproj/Main.storyboardc/"*.nib 2>/dev/null | grep -E "ViewController" | sort -u | head
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b > /dev/null
+          xcrun simctl install "$DEV" "$APP"
+          xcrun simctl launch --console-pty "$DEV" com.ravidstudio.projects > /tmp/app.log 2>&1 &
+          sleep 75
+          grep -a "EP-DIAG" /tmp/app.log | sed 's/^.*EP-DIAG/EP-DIAG/' | head -n 30
+          grep -a -i "unknown class" /tmp/app.log | head -n 5 || true
