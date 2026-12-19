@@ -25,7 +25,7 @@ jobs:
           npm install --no-audit --no-fund
           npx cap add ios
           cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift
-          /usr/libexec/PlistBuddy -c "Delete :UIMainStoryboardFile" ios/App/App/Info.plist || true
+          bash ios-src/scene-plist.sh
           npx cap sync ios
           gem list -i xcodeproj || gem install xcodeproj --no-document
           ruby ios-src/install-vc.rb

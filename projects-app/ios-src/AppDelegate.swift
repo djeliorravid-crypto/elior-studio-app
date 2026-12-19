@@ -35,14 +35,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         } catch {}
         application.beginReceivingRemoteControlEvents()
         epDiag("launch build=" + ((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "?"))
-        // The window and our view controller are created here in code (Info.plist has no UIMainStoryboardFile):
-        // the storyboard route kept falling back to Capacitor's plain CAPBridgeViewController.
-        if !(window?.rootViewController is ProjectsViewController) {
-            let w = window ?? UIWindow(frame: UIScreen.main.bounds)
-            w.rootViewController = ProjectsViewController()
-            window = w
-            w.makeKeyAndVisible()
-        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             let wins = UIApplication.shared.connectedScenes.flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
             epDiag("windows=\(wins.count) roots=" + wins.map { w in w.rootViewController.map { String(describing: type(of: $0)) } ?? "nil" }.joined(separator: ",") + " key=" + (self.window?.rootViewController.map { String(describing: type(of: $0)) } ?? "nil"))
@@ -90,5 +82,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
 
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
+    }
+}
+
+// One window per scene, created in code with ProjectsViewController (no storyboard — the storyboard route
+// fell back to Capacitor's plain CAPBridgeViewController, so none of the app's own code ran).
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let ws = scene as? UIWindowScene else { return }
+        let w = UIWindow(windowScene: ws)
+        w.rootViewController = ProjectsViewController()
+        window = w
+        (UIApplication.shared.delegate as? AppDelegate)?.window = w
+        w.makeKeyAndVisible()
+        epDiag("scene window created")
+    }
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for c in URLContexts { _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: c.url, options: [:]) }
     }
 }
