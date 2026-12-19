@@ -43,4 +43,4 @@ jobs:
           xcrun simctl install "$DEV" "$APP"
           xcrun simctl launch "$DEV" com.ravidstudio.projects
           sleep 75
-          xcrun simctl spawn "$DEV" log show --last 3m --info --debug --style compact --predicate 'eventMessage CONTAINS "EP-DIAG" OR eventMessage CONTAINS[c] "unknown class"' 2>/dev/null | sed 's/^.*\(EP-DIAG\)/\1/' | grep -E "EP-DIAG|nknown class" | head -n 40
+          C=$(xcrun simctl get_app_container "$DEV" com.ravidstudio.projects data); echo "--- ep-diag.txt"; cat "$C/Library/Caches/ep-diag.txt" 2>/dev/null | head -n 40 || echo "no diag file"

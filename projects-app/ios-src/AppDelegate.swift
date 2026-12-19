@@ -8,6 +8,16 @@ import AVFoundation
 import UserNotifications
 import Capacitor
 
+// Diagnostics (no personal data): appended to Library/Caches/ep-diag.txt and NSLog — read by the simulator check.
+func epDiag(_ line: String) {
+    NSLog("EP-DIAG %@", line)
+    guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+    let url = dir.appendingPathComponent("ep-diag.txt")
+    let data = (line + "\n").data(using: .utf8)!
+    if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
+    else { try? data.write(to: url) }
+}
+
 extension Notification.Name {
     static let epPushToken = Notification.Name("EPPushToken")
     static let epOpenURL = Notification.Name("EPOpenURL")
@@ -24,6 +34,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {}
         application.beginReceivingRemoteControlEvents()
+        epDiag("launch build=" + ((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "?"))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController }.first ?? self.window?.rootViewController
+            epDiag("root=" + (root.map { String(describing: type(of: $0)) } ?? "nil"))
+        }
 
         // permission is asked when the page requests it (window.webkit.messageHandlers.push → {action:'register'})
         UNUserNotificationCenter.current().delegate = self
