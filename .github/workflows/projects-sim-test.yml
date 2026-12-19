@@ -2,6 +2,8 @@
 # whether ProjectsViewController is used and whether the page sees the push bridge. No personal data.
 name: Elior Projects — simulator check
 on: workflow_dispatch
+permissions:
+  contents: write
 jobs:
   sim:
     runs-on: macos-15
@@ -130,10 +132,12 @@ jobs:
           PY
           else echo "--- no crash report"; fi
           grep -a "EP-DIAG" /tmp/mac.log | sed 's/^.*EP-DIAG/EP-DIAG/' | head -n 40 || true
-      - uses: actions/upload-artifact@v4
+      - name: Publish the menu screenshot to the ci-shots branch (test data only)
         if: always()
-        with:
-          name: mac-menu-shots
-          path: /tmp/shots
-          if-no-files-found: ignore
-          retention-days: 3
+        working-directory: /tmp/shots
+        run: |
+          [ -f menu-open.png ] || { echo "no screenshot"; exit 0; }
+          git init -q . && git checkout -q -b ci-shots
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add menu-open.png
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "menu screenshot ${GITHUB_RUN_ID}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-shots && echo "screenshot pushed"
