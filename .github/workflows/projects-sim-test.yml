@@ -24,7 +24,7 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npx cap add ios
-          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift
+          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift; cp ios-src/SceneDelegate.swift ios/App/App/SceneDelegate.swift
           bash ios-src/scene-plist.sh
           npx cap sync ios
           gem list -i xcodeproj || gem install xcodeproj --no-document

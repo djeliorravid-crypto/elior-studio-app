@@ -48,7 +48,7 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npx cap add ios
-          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift
+          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift; cp ios-src/SceneDelegate.swift ios/App/App/SceneDelegate.swift
 
       - name: Info.plist — name, background audio, uploads, Files access
         run: |
@@ -176,7 +176,7 @@ jobs:
           npm install --no-audit --no-fund
           # The prebuilt Capacitor package (SPM) has no Mac Catalyst slice — build it from source via CocoaPods
           npx cap add ios --packagemanager CocoaPods
-          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift
+          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift; cp ios-src/SceneDelegate.swift ios/App/App/SceneDelegate.swift
           P=ios/App/App/Info.plist
           pb() { /usr/libexec/PlistBuddy -c "$1" "$P" 2>/dev/null || true; }
           pb "Delete :CFBundleDisplayName"; pb "Add :CFBundleDisplayName string Elior Projects"; pb "Delete :CFBundleName"; pb "Add :CFBundleName string Elior Projects"; bash ios-src/scene-plist.sh

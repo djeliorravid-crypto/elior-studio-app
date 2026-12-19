@@ -84,21 +84,3 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
 }
-
-// One window per scene, created in code with ProjectsViewController (no storyboard — the storyboard route
-// fell back to Capacitor's plain CAPBridgeViewController, so none of the app's own code ran).
-class SceneDelegate: UIResponder, UIWindowSceneDelegate {
-    var window: UIWindow?
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
-        guard let ws = scene as? UIWindowScene else { return }
-        let w = UIWindow(windowScene: ws)
-        w.rootViewController = ProjectsViewController()
-        window = w
-        (UIApplication.shared.delegate as? AppDelegate)?.window = w
-        w.makeKeyAndVisible()
-        epDiag("scene window created")
-    }
-    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        for c in URLContexts { _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: c.url, options: [:]) }
-    }
-}
