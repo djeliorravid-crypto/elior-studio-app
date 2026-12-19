@@ -41,7 +41,6 @@ jobs:
           DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
           xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b > /dev/null
           xcrun simctl install "$DEV" "$APP"
-          xcrun simctl launch --console-pty "$DEV" com.ravidstudio.projects > /tmp/app.log 2>&1 &
+          xcrun simctl launch "$DEV" com.ravidstudio.projects
           sleep 75
-          grep -a "EP-DIAG" /tmp/app.log | sed 's/^.*EP-DIAG/EP-DIAG/' | head -n 30
-          grep -a -i "unknown class" /tmp/app.log | head -n 5 || true
+          xcrun simctl spawn "$DEV" log show --last 3m --info --debug --style compact --predicate 'eventMessage CONTAINS "EP-DIAG" OR eventMessage CONTAINS[c] "unknown class"' 2>/dev/null | sed 's/^.*\(EP-DIAG\)/\1/' | grep -E "EP-DIAG|nknown class" | head -n 40
