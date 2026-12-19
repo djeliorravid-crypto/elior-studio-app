@@ -1,0 +1,47 @@
+<!doctype html><html lang="he"><head><meta charset="utf-8"><title>Popover demo</title>
+<style>
+body{margin:0;width:900px;height:560px;background:linear-gradient(160deg,#1d2a5c,#0e1430);font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;position:relative;overflow:hidden}
+.bar{height:26px;background:rgba(30,32,40,.6);display:flex;align-items:center;justify-content:flex-end;gap:14px;padding:0 12px;color:#fff;font-size:12px}
+.bar .l{margin-right:auto;display:flex;gap:14px;font-weight:600}.bar .l span+span{font-weight:400}
+.ic{position:relative;width:28px;height:20px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(255,255,255,.25);font-weight:800;font-size:11.5px;letter-spacing:-.4px}
+.dot{position:absolute;top:1px;right:1px;width:6px;height:6px;border-radius:50%;background:#ff5a5f}
+.pop{position:absolute;top:32px;right:96px;width:300px;background:rgba(38,40,50,.97);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:8px;box-shadow:0 14px 40px rgba(0,0,0,.5);color:#eee;font-size:13px;direction:rtl}
+.pop:before{content:"";position:absolute;top:-7px;right:44px;width:12px;height:12px;background:rgba(38,40,50,.97);border-left:1px solid rgba(255,255,255,.12);border-top:1px solid rgba(255,255,255,.12);transform:rotate(45deg)}
+.search{display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:7px;background:rgba(0,0,0,.35);border:2px solid #3b82f6;color:#fff}
+.search .q{flex:1}.caret{display:inline-block;width:1px;height:14px;background:#fff;vertical-align:middle}
+.lbl{font-size:11px;color:#8f98b3;margin:9px 8px 3px}
+.r{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:6px}
+.r.h{background:#2f6fde;color:#fff}.r.h small{color:#dfe8ff}
+.th{width:26px;height:26px;border-radius:5px;background:#3a4570;display:flex;align-items:center;justify-content:center;font-size:12px;flex:none}
+.th.round{border-radius:50%}
+.r div{display:flex;flex-direction:column}.r small{color:#8f98b3;font-size:11px}
+.sep{height:1px;background:rgba(255,255,255,.12);margin:7px 6px}
+.mi{padding:5px 8px;border-radius:5px;display:flex;justify-content:space-between;align-items:center}
+.badge{background:#ff5a5f;color:#fff;font-size:11px;font-weight:600;border-radius:9px;padding:1px 7px}
+.cap{position:absolute;top:70px;left:28px;width:440px;color:#cfd6f0;font-size:13px;direction:rtl;line-height:1.65}
+</style></head><body>
+<div class="bar"><div class="l"><span>&#63743;</span><span>Finder</span><span>File</span><span>Edit</span><span>View</span></div>
+<span class="ic">EP<span class="dot"></span></span><span>Wi‑Fi</span><span>20:31</span></div>
+<div class="pop">
+<div class="search"><span>⌕</span><span class="q">לילה<span class="caret"></span></span></div>
+<div class="lbl">שירים</div>
+<div class="r h"><span class="th">♪</span><div><span>לילה לבן</span><small>שיר · אמן לדוגמה · 3 גרסאות</small></div></div>
+<div class="r"><span class="th">♪</span><div><span>עד הלילה</span><small>שיר · אמן אחר</small></div></div>
+<div class="lbl">אמנים</div>
+<div class="r"><span class="th round">א</span><div><span>להקת הלילה</span><small>אמן · 12 שירים</small></div></div>
+<div class="lbl">אלבומים</div>
+<div class="r"><span class="th">▦</span><div><span>שירי לילה</span><small>אלבום · 8 שירים</small></div></div>
+<div class="sep"></div>
+<div class="mi"><span>שיר חדש…</span></div>
+<div class="mi"><span>גרסה חדשה…</span></div>
+<div class="mi"><span>אלבום חדש…</span></div>
+<div class="mi"><span>אמן חדש…</span></div>
+<div class="sep"></div>
+<div class="mi"><span>הערות ועדכונים</span><span class="badge">3</span></div>
+</div>
+<div class="cap"><b>דמו — חלונית האייקון EP</b><br>
+• לחיצה על EP פותחת את החלונית, והחיפוש כבר פעיל.<br>
+• מקלידים — התוצאות מופיעות כאן מתחת לשדה, מחולקות לשירים, אמנים ואלבומים. חצים + Enter או לחיצה פותחים את התוצאה באפליקציה.<br>
+• כל פעולה (שיר חדש, הערות וכו') פותחת את האפליקציה ישר למקום — גם אם החלון סגור. אין יותר פריט "פתיחת Elior Projects".<br>
+• השמות בדמו מומצאים. המספר 3 הוא דוגמה.</div>
+</body></html>
