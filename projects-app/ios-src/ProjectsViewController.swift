@@ -10,7 +10,7 @@ import Capacitor
 import UniformTypeIdentifiers
 import UserNotifications
 
-@objc(ProjectsViewController)
+// No @objc(...) rename: the storyboard looks the class up by its Swift name (_TtC3App22ProjectsViewController).
 class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate {
     private var dropInteraction: UIDropInteraction?
     private var topPin: NSLayoutConstraint?
