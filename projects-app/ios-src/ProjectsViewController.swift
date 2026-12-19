@@ -112,6 +112,7 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
             if let st = self?.webView?.configuration.websiteDataStore.httpCookieStore { MenuBarExtra.shared.refreshCookies(from: st) }
             #endif
             self?.diag["pushBridge"] = true
+            self?.syncTokenToPage()
             if !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ep-origin=") }), let u = self?.webView?.url, let h = u.host, !h.hasSuffix("github.io"), let sc = u.scheme { UserDefaults.standard.set(sc + "://" + h, forKey: "ep_origin") }
         }
         installDrop()
@@ -183,7 +184,29 @@ class ProjectsViewController: CAPBridgeViewController, UIDropInteractionDelegate
         pushDeadline?.invalidate()
         let r: [String: Any] = ["ok": true, "token": token, "environment": pushEnv, "platform": ProjectsViewController.plat]
         pushReplies.forEach { $0(r) }; pushReplies.removeAll()
-        webView?.evaluateJavaScript("window.studioNativePushToken && window.studioNativePushToken('\(token)','\(pushEnv)'); window.dispatchEvent(new CustomEvent('studio-native-push',{detail:{ok:true,token:'\(token)',environment:'\(pushEnv)'}})); true", completionHandler: nil)
+        webView?.evaluateJavaScript("window.studioNativePushToken && window.studioNativePushToken('\(token)','\(pushEnv)','\(ProjectsViewController.plat)'); window.dispatchEvent(new CustomEvent('studio-native-push',{detail:{ok:true,token:'\(token)',environment:'\(pushEnv)'}})); true", completionHandler: nil)
+    }
+    // Keep the platform's copy of this device's token current: whenever notifications are allowed and the
+    // platform page is loaded, hand it the live token once per page load (not only when the button is pressed).
+    private var pushAllowed = false
+    private var lastAuthCheck = Date.distantPast
+    private func syncTokenToPage() {
+        if Date().timeIntervalSince(lastAuthCheck) > 30 {
+            lastAuthCheck = Date()
+            UNUserNotificationCenter.current().getNotificationSettings { st in
+                let ok = st.authorizationStatus == .authorized || st.authorizationStatus == .provisional
+                DispatchQueue.main.async {
+                    if ok && !self.pushAllowed { UIApplication.shared.registerForRemoteNotifications() }   // refreshes the token
+                    self.pushAllowed = ok
+                }
+            }
+        }
+        guard pushAllowed, let wv = webView, let host = wv.url?.host, !host.hasSuffix("github.io"), !wv.isLoading,
+              let token = UserDefaults.standard.string(forKey: "ep_push_token") else { return }
+        let plat = ProjectsViewController.plat
+        wv.evaluateJavaScript("(function(){if(window.__epTok==='\(token)'||!window.studioNativePushToken)return 'skip';window.__epTok='\(token)';window.studioNativePushToken('\(token)','\(pushEnv)','\(plat)');return 'sent';})()") { r, _ in
+            if (r as? String) == "sent" { epDiag("token synced to page (\(plat), …\(token.suffix(4)))") }
+        }
     }
     fileprivate func pushFailed() { if !pushReplies.isEmpty { finishPush(error: UserDefaults.standard.string(forKey: "ep_push_error") ?? "failed") } }
     private func finishPush(error: String) {
