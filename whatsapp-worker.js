@@ -2237,7 +2237,13 @@ async function relayPush(request, env) {
   const tokens = (Array.isArray(b.tokens) ? b.tokens : []).map(t => String(t || '').replace(/[^0-9a-fA-F]/g, '')).filter(t => t.length >= 32);
   if (!tokens.length || tokens.length > 20) return json({ error: 'need 1–20 tokens' }, 400);
   if (!(env.PROJECTS_APNS_KEY || env.APNS_KEY) || !(env.PROJECTS_APNS_KEY_ID || env.APNS_KEY_ID) || !env.APNS_TEAM_ID) return json({ error: 'apns not configured' }, 503);
-  const payload = JSON.stringify({ aps: { alert: { title: String(b.title || '').slice(0, 120), body: String(b.body || '').slice(0, 400) }, sound: 'default' }, url: String(b.url || '').slice(0, 500) });
+  // An alert with an empty title AND body is delivered but never shown — accept the common field names and
+  // fall back to a visible default.
+  let aTitle = String(b.title || (b.alert && b.alert.title) || b.subject || '').slice(0, 120);
+  let aBody = String(b.body || (b.alert && b.alert.body) || b.message || b.text || '').slice(0, 400);
+  const emptyIn = !aTitle && !aBody;
+  if (emptyIn) { aTitle = 'Elior Projects'; aBody = 'עדכון חדש'; }
+  const payload = JSON.stringify({ aps: { alert: { title: aTitle, body: aBody }, sound: 'default' }, url: String(b.url || '').slice(0, 500) });
   // Elior Projects may use its own APNs key (PROJECTS_APNS_KEY / PROJECTS_APNS_KEY_ID, same team) — the Maestro key
   // is sandbox-only for production tokens (Apple: BadEnvironmentKeyInToken). Maestro itself keeps APNS_KEY untouched.
   const ownKey = !!(env.PROJECTS_APNS_KEY && env.PROJECTS_APNS_KEY_ID);
@@ -2256,7 +2262,7 @@ async function relayPush(request, env) {
   }
   const sent = results.filter(r => r.status === 200).length;
   // diagnostics: Apple's status codes and reasons only (no tokens, no message text)
-  await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), ownKey, team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
+  await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), ownKey, titleLen: aTitle.length, bodyLen: aBody.length, emptyIn, keys: Object.keys(b).join(','), tok: tokens.map(t => t.length + '…' + t.slice(-4)), push: 'alert/10/' + PROJECTS_TOPIC, team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
   // HTTP 200 only when Apple accepted at least one; otherwise 502 with Apple's real answers
   return json({ ok: sent > 0, sent, results, invalid, invalid_tokens: invalid }, sent > 0 ? 200 : 502);
 }
