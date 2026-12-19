@@ -44,8 +44,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             w.makeKeyAndVisible()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController }.first ?? self.window?.rootViewController
-            epDiag("root=" + (root.map { String(describing: type(of: $0)) } ?? "nil"))
+            let wins = UIApplication.shared.connectedScenes.flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
+            epDiag("windows=\(wins.count) roots=" + wins.map { w in w.rootViewController.map { String(describing: type(of: $0)) } ?? "nil" }.joined(separator: ",") + " key=" + (self.window?.rootViewController.map { String(describing: type(of: $0)) } ?? "nil"))
         }
 
         // permission is asked when the page requests it (window.webkit.messageHandlers.push → {action:'register'})

@@ -37,7 +37,7 @@ jobs:
       - name: Run and read the app log
         run: |
           APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1); echo "app: $(basename "$APP")"
-          plutil -p "$APP/Info.plist" | grep -E "CFBundleName|CFBundleExecutable|UIMainStoryboardFile" || true
+          plutil -p "$APP/Info.plist" | grep -E "CFBundleName|CFBundleExecutable|Storyboard" || true
           echo "class symbols: $(nm "$APP/App" 2>/dev/null | grep -c ProjectsViewController)"
           strings "$APP/Base.lproj/Main.storyboardc/"*.nib 2>/dev/null | grep -E "ViewController" | sort -u | head
           DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
