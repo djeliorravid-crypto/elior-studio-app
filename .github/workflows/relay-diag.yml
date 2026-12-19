@@ -12,6 +12,10 @@ jobs:
           d = json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}))) or {}
           rows = [v for v in d.values() if isinstance(v, dict) and v.get('tag') == 'relay-push']
           print('relay-push entries:', len(rows))
+          from collections import Counter
+          print('all entries:', len(d), 'tags:', dict(Counter(v.get('tag') for v in d.values() if isinstance(v, dict)).most_common(12)))
+          ts = [v.get('ts', 0) for v in d.values() if isinstance(v, dict)]
+          if ts: print('oldest/newest:', datetime.datetime.utcfromtimestamp(min(ts)/1000).strftime('%m-%d %H:%M'), datetime.datetime.utcfromtimestamp(max(ts)/1000).strftime('%m-%d %H:%M'))
           for v in rows[-15:]:
               print(datetime.datetime.utcfromtimestamp(v['ts'] / 1000).strftime('%m-%d %H:%M:%S'), v.get('data'))
           PY
