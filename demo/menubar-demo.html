@@ -1,0 +1,24 @@
+<!doctype html><html lang="he"><head><meta charset="utf-8"><title>Menu bar demo</title>
+<style>
+body{margin:0;background:linear-gradient(160deg,#1d2a5c,#0e1430);font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;height:520px;width:900px;position:relative;overflow:hidden}
+.bar{height:26px;background:rgba(30,32,40,.55);backdrop-filter:blur(20px);display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;color:#fff;font-size:13px}
+.bar .l{margin-right:auto;display:flex;gap:18px;font-weight:600}.bar .l span+span{font-weight:400}
+.ic{width:22px;height:20px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(255,255,255,.22)}
+.menu{position:absolute;top:30px;right:152px;width:220px;background:rgba(40,42,52,.92);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.45);color:#eee;font-size:13px;direction:rtl}
+.mi{padding:4px 10px;border-radius:4px;display:flex;justify-content:space-between}.mi.h{background:#2f6fde;color:#fff}.mi small{opacity:.55;direction:ltr}
+.sep{height:1px;background:rgba(255,255,255,.12);margin:5px 8px}
+.cap{position:absolute;bottom:26px;right:30px;left:30px;color:#cfd6f0;font-size:14px;direction:rtl;line-height:1.6}
+.arrow{position:absolute;top:34px;right:120px;color:#ffd36b;font-size:13px;direction:rtl}
+</style></head><body>
+<div class="bar"><div class="l"><span>&#63743;</span><span>Elior Projects</span><span>File</span><span>Edit</span><span>View</span><span>Window</span></div>
+<span class="ic"><svg width="16" height="14" viewBox="0 0 16 14" fill="#fff"><rect x="0" y="5" width="2" height="4" rx="1"/><rect x="3.5" y="2" width="2" height="10" rx="1"/><rect x="7" y="0" width="2" height="14" rx="1"/><rect x="10.5" y="3" width="2" height="8" rx="1"/><rect x="14" y="5.5" width="2" height="3" rx="1"/></svg></span>
+<span>&#9679;&#9679;</span><span>Wi‑Fi</span><span>Fri 18:20</span></div>
+<div class="menu">
+<div class="mi h"><span>שיר חדש…</span><small></small></div>
+<div class="mi"><span>אלבום חדש…</span><small></small></div>
+<div class="mi"><span>אמן חדש…</span><small></small></div>
+<div class="sep"></div>
+<div class="mi"><span>פתיחת הסטודיו</span><small></small></div>
+</div>
+<div class="cap">דמו — אייקון גל־קול לבן (מתאים את עצמו למצב בהיר/כהה) בשורת התפריטים העליונה.<br>לחיצה פותחת את התפריט; "שיר חדש…" מביא את האפליקציה קדימה ופותח ישר את טופס השיר החדש בסטודיו.</div>
+</body></html>
