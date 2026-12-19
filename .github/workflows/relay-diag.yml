@@ -1,0 +1,17 @@
+# Elior Projects push relay: print the latest relay-push diagnostics (counts and Apple status codes/reasons only).
+name: Relay push diagnostics
+on: workflow_dispatch
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import json, urllib.request, datetime
+          u = 'https://elior-studio-default-rtdb.firebaseio.com/diag.json?orderBy=%22$key%22&limitToLast=400'
+          d = json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}))) or {}
+          rows = [v for v in d.values() if isinstance(v, dict) and v.get('tag') == 'relay-push']
+          print('relay-push entries:', len(rows))
+          for v in rows[-15:]:
+              print(datetime.datetime.utcfromtimestamp(v['ts'] / 1000).strftime('%m-%d %H:%M:%S'), v.get('data'))
+          PY

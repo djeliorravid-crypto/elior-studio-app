@@ -2241,15 +2241,19 @@ async function relayPush(request, env) {
   const jwt = await apnsJwt(env);
   const results = [], invalid = [];
   for (const t of tokens) {
-    let status = 0, reason = '';
+    let status = 0, reason = '', apnsId = '';
     try {
       const r = await fetch('https://api.push.apple.com/3/device/' + t, { method: 'POST',
-        headers: { authorization: 'bearer ' + jwt, 'apns-topic': PROJECTS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10' }, body: payload });
-      status = r.status; if (!r.ok) { const j = await r.json().catch(() => ({})); reason = j.reason || ''; }
-    } catch (e) { reason = 'network'; }
+        headers: { authorization: 'bearer ' + jwt, 'apns-topic': PROJECTS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-expiration': '0' }, body: payload });
+      status = r.status; apnsId = r.headers.get('apns-id') || '';
+      if (!r.ok) { const txt = await r.text().catch(() => ''); try { reason = JSON.parse(txt).reason || txt.slice(0, 80); } catch (_) { reason = txt.slice(0, 80) || 'HTTP ' + r.status; } }
+    } catch (e) { reason = 'network: ' + String(e && e.message || e).slice(0, 60); }
     if (/BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(reason)) invalid.push(t);
-    results.push({ token: '…' + t.slice(-8), status, reason });
+    results.push({ token: '…' + t.slice(-8), status, reason, apns_id: apnsId });
   }
-  await diag(env, 'relay-push', { n: tokens.length, sent: results.filter(r => r.status === 200).length, invalid: invalid.length }).catch(() => {});
-  return json({ ok: true, sent: results.filter(r => r.status === 200).length, results, invalid, invalid_tokens: invalid });
+  const sent = results.filter(r => r.status === 200).length;
+  // diagnostics: Apple's status codes and reasons only (no tokens, no message text)
+  await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), kid: String(env.APNS_KEY_ID || '').length > 0, team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
+  // HTTP 200 only when Apple accepted at least one; otherwise 502 with Apple's real answers
+  return json({ ok: sent > 0, sent, results, invalid, invalid_tokens: invalid }, sent > 0 ? 200 : 502);
 }
