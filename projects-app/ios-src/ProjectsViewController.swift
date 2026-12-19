@@ -372,7 +372,7 @@ final class MenuBarExtra: NSObject {
             _ = m.perform(NSSelectorFromString("addItem:"), with: row)
             field = sf
         }
-        let entries: [(String, String)] = [("שיר חדש…", "newSong:"), ("גרסה חדשה…", "newVersion:"), ("אלבום חדש…", "newAlbum:"), ("אמן חדש…", "newArtist:"), ("-", ""), ("הערות ועדכונים", "openUpdates:")]
+        let entries: [(String, String)] = [("שיר חדש…", "newSong:"), ("גרסה חדשה…", "newVersion:"), ("אלבום חדש…", "newAlbum:"), ("אמן חדש…", "newArtist:"), ("-", ""), ("הערות ועדכונים", "openUpdates:"), ("-", ""), ("פתיחת Elior Projects", "openApp:")]
         for (title, action) in entries {
             let mi: NSObject
             if title == "-" {
@@ -389,6 +389,9 @@ final class MenuBarExtra: NSObject {
         m.setValue(self, forKey: "delegate")
         menu = m
         item.setValue(m, forKey: "menu")
+        MenuBarExtra.keepRunningWithoutWindows()
+        if !ProcessInfo.processInfo.arguments.contains("--ep-selftest") { registerLoginItemOnce() }
+        selfTestIfAsked()
         status = "ok" + (item.responds(to: NSSelectorFromString("isVisible")) && (item.value(forKey: "visible") as? Bool) == false ? "-hidden" : "") + (button == nil ? "-nobutton" : "")
 
         poll = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshUnread() }
@@ -461,20 +464,41 @@ final class MenuBarExtra: NSObject {
     }
 
     // ── actions ──
+    // Each action works with or without an open window: with a window it runs in the page right away;
+    // after the window was closed it opens a new one and the page opens the path once it has loaded.
     @objc func doSearch(_ sender: Any?) {
         let q = ((field?.value(forKey: "stringValue") as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         _ = menu?.perform(NSSelectorFromString("cancelTracking"))
         guard !q.isEmpty, let data = try? JSONSerialization.data(withJSONObject: [q]), let arr = String(data: data, encoding: .utf8) else { return }
-        activate()
-        run("(function(q){if(window.studioSearch){window.studioSearch(q);}else{location.href=location.origin+'/studio?q='+encodeURIComponent(q);}})(\(arr)[0]);true")
+        let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        perform(js: "(function(q){if(window.studioSearch){window.studioSearch(q);}else{location.href=location.origin+'/studio?q='+encodeURIComponent(q);}})(\(arr)[0]);true", path: "/studio?q=" + enc)
     }
     @objc func newSong(_ sender: Any?) { go("song") }
     @objc func newVersion(_ sender: Any?) { go("version") }
     @objc func newAlbum(_ sender: Any?) { go("album") }
     @objc func newArtist(_ sender: Any?) { go("artist") }
     @objc func openUpdates(_ sender: Any?) {
+        perform(js: "(function(){if(window.studioOpenUpdates){window.studioOpenUpdates();}else{location.href=location.origin+'/studio?view=updates';}})();true", path: "/studio?view=updates")
+    }
+    @objc func openApp(_ sender: Any?) { perform(js: nil, path: nil) }
+
+    private func hasWindow() -> Bool {
+        guard let st = vc?.view.window?.windowScene?.activationState else { return false }
+        return st == .foregroundActive || st == .foregroundInactive
+    }
+    private func perform(js: String?, path: String?) {
         activate()
-        run("(function(){if(window.studioOpenUpdates){window.studioOpenUpdates();}else{location.href=location.origin+'/studio?view=updates';}})();true")
+        if hasWindow() { if let js = js { run(js) }; return }
+        if let p = path { UserDefaults.standard.set(p, forKey: "ep_pending_url") }
+        openWindow()
+    }
+    func openWindow() {
+        let app = UIApplication.shared
+        if let ws = app.connectedScenes.first(where: { $0 is UIWindowScene }) {
+            app.requestSceneSessionActivation(ws.session, userActivity: nil, options: nil, errorHandler: nil)
+        } else {
+            app.requestSceneSessionActivation(nil, userActivity: nil, options: nil, errorHandler: { e in epDiag("reopen error " + e.localizedDescription) })
+        }
     }
 
     private func activate() {
@@ -486,8 +510,66 @@ final class MenuBarExtra: NSObject {
     }
     private func run(_ js: String) { vc?.webView?.evaluateJavaScript(js, completionHandler: nil) }
     private func go(_ kind: String) {
-        activate()
-        run("(function(k){if(window.studioNew){window.studioNew(k);}else{location.href=location.origin+'/studio?new='+k;}})('\(kind)');true")
+        perform(js: "(function(k){if(window.studioNew){window.studioNew(k);}else{location.href=location.origin+'/studio?new='+k;}})('\(kind)');true", path: "/studio?new=" + kind)
+    }
+
+    // CI self-test (launch argument --ep-selftest): close the window, check the app is still running,
+    // reopen it from the menu-bar action, check a fresh window with the bridge is up, then quit.
+    private func selfTestIfAsked() {
+        guard ProcessInfo.processInfo.arguments.contains("--ep-selftest") else { return }
+        func wins() -> String {
+            let w = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.filter { !$0.isHidden }
+            return "\(w.count) [" + w.map { $0.rootViewController.map { String(describing: type(of: $0)) } ?? "nil" }.joined(separator: ",") + "]"
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+            epDiag("selftest before-close windows=" + wins())
+            if let sess = UIApplication.shared.connectedScenes.first?.session {
+                UIApplication.shared.requestSceneSessionDestruction(sess, options: nil, errorHandler: nil)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+            epDiag("selftest after-close alive=yes windows=" + wins() + " statusItem=" + (self.statusItem != nil ? "yes" : "no"))
+            self.openApp(nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
+            epDiag("selftest after-reopen windows=" + wins())
+            self.vc?.webView?.evaluateJavaScript("location.host+'|push='+!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.push)") { r, _ in
+                epDiag("selftest page " + ((r as? String) ?? "nil"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
+            }
+        }
+    }
+
+    // ── stay alive after the last window closes (the menu-bar icon stays and reopens the window) ──
+    static func keepRunningWithoutWindows() {
+        guard let appCls = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appCls.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+              let del = app.value(forKey: "delegate") as? NSObject else { epDiag("keepAlive: no app delegate"); return }
+        let sel = NSSelectorFromString("applicationShouldTerminateAfterLastWindowClosed:")
+        let block: @convention(block) (AnyObject, AnyObject?) -> Bool = { _, _ in false }
+        let imp = imp_implementationWithBlock(block)
+        let cls: AnyClass = object_getClass(del)!
+        if class_getInstanceMethod(cls, sel) != nil { class_replaceMethod(cls, sel, imp, "c@:@") } else { class_addMethod(cls, sel, imp, "c@:@") }
+        epDiag("keepAlive: set on \(NSStringFromClass(cls))")
+    }
+
+    // ── open at login (macOS Login Items; the user can turn it off in System Settings ▸ General ▸ Login Items) ──
+    var loginItem = "unknown"
+    func registerLoginItemOnce() {
+        _ = dlopen("/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement", RTLD_NOW)
+        guard let cls = NSClassFromString("SMAppService") as? NSObject.Type,
+              let svc = cls.perform(NSSelectorFromString("mainAppService"))?.takeUnretainedValue() as? NSObject else { loginItem = "unavailable"; epDiag("loginItem unavailable"); return }
+        let key = "ep_login_item_registered"
+        if !UserDefaults.standard.bool(forKey: key) {
+            typealias RegFn = @convention(c) (AnyObject, Selector, OpaquePointer?) -> Bool
+            let sel = NSSelectorFromString("registerAndReturnError:")
+            let ok = unsafeBitCast(svc.method(for: sel), to: RegFn.self)(svc, sel, nil)
+            UserDefaults.standard.set(true, forKey: key)   // only once: if he turns it off, we leave it off
+            epDiag("loginItem register ok=\(ok)")
+        }
+        let st = (svc.value(forKey: "status") as? Int) ?? -1
+        loginItem = ["notRegistered", "enabled", "requiresApproval", "notFound"].indices.contains(st) ? ["notRegistered", "enabled", "requiresApproval", "notFound"][st] : "\(st)"
+        epDiag("loginItem status=" + loginItem)
     }
 }
 #endif

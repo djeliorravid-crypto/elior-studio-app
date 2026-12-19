@@ -46,3 +46,55 @@ jobs:
           xcrun simctl launch "$DEV" com.ravidstudio.projects
           sleep 75
           C=$(xcrun simctl get_app_container "$DEV" com.ravidstudio.projects data); echo "--- ep-diag.txt"; cat "$C/Library/Caches/ep-diag.txt" 2>/dev/null | head -n 40 || echo "no diag file"
+
+  mac:
+    # Mac Catalyst build (ad-hoc signed, no entitlements) run on the runner with --ep-selftest:
+    # close the window, confirm the app keeps running with its menu-bar icon, reopen from the icon's action.
+    runs-on: macos-15
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: projects-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+      - name: Capacitor project (CocoaPods, as the Mac TestFlight build)
+        run: |
+          npm install --no-audit --no-fund
+          gem list -i xcodeproj || gem install xcodeproj --no-document
+          npx cap add ios --packagemanager CocoaPods
+          cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift; cp ios-src/SceneDelegate.swift ios/App/App/SceneDelegate.swift
+          bash ios-src/scene-plist.sh
+          npx cap sync ios
+          ruby ios-src/install-vc.rb
+          ruby -e '
+            require "xcodeproj"
+            p = Xcodeproj::Project.open("ios/App/App.xcodeproj"); t = p.targets.find { |x| x.name == "App" }
+            t.build_configurations.each { |c| s = c.build_settings; s["SUPPORTS_MACCATALYST"] = "YES"; s["DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER"] = "NO"; s["TARGETED_DEVICE_FAMILY"] = "1,2,6"; s["CODE_SIGN_ENTITLEMENTS"] = ""; s["CODE_SIGN_STYLE"] = "Manual"; s["CODE_SIGN_IDENTITY"] = "-"; s["DEVELOPMENT_TEAM"] = "" }
+            p.save
+            pp = Xcodeproj::Project.open("ios/App/Pods/Pods.xcodeproj"); pp.targets.each { |tg| tg.build_configurations.each { |c| c.build_settings["SUPPORTS_MACCATALYST"] = "YES"; c.build_settings["CODE_SIGNING_ALLOWED"] = "NO" } }; pp.save
+            puts "catalyst test settings"'
+      - name: Build for Mac Catalyst
+        run: |
+          set -o pipefail
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGN_IDENTITY=- build 2>&1 | grep -E "error:|\*\* BUILD" | head -n 30
+      - name: Run the self-test
+        run: |
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-maccatalyst/*.app | head -1); echo "app: $(basename "$APP")"
+          "$APP/Contents/MacOS/"* --ep-selftest > /tmp/mac.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do sleep 1; kill -0 $PID 2>/dev/null || break; done
+          echo "app process after test: $(kill -0 $PID 2>/dev/null && echo running || echo exited)"
+          kill $PID 2>/dev/null || true
+          F=$(find ~/Library -name ep-diag.txt 2>/dev/null | head -1); echo "--- ep-diag ($([ -n "$F" ] && echo found || echo missing))"
+          [ -n "$F" ] && cat "$F" | head -n 40
+          grep -a "EP-DIAG" /tmp/mac.log | sed 's/^.*EP-DIAG/EP-DIAG/' | head -n 40 || true
