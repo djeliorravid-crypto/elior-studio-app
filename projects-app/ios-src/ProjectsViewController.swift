@@ -395,6 +395,7 @@ final class MenuBarExtra: NSObject {
               let itemCls = NSClassFromString("NSMenuItem") as? NSObject.Type else { return }
         let m = menuCls.init()
         m.setValue(false, forKey: "autoenablesItems")
+        if m.responds(to: NSSelectorFromString("setMinimumWidth:")) { m.setValue(300, forKey: "minimumWidth") }
         if m.responds(to: NSSelectorFromString("setUserInterfaceLayoutDirection:")) {
             let s = NSSelectorFromString("setUserInterfaceLayoutDirection:")
             unsafeBitCast(m.method(for: s), to: SetInt.self)(m, s, 1)   // right-to-left
@@ -404,6 +405,10 @@ final class MenuBarExtra: NSObject {
         if let box = make("NSView", frame: CGRect(x: 0, y: 0, width: 300, height: 36)),
            let sf = make("NSSearchField", frame: CGRect(x: 10, y: 6, width: 280, height: 24)) {
             sf.setValue("חיפוש זמר, שיר או אלבום", forKey: "placeholderString")
+            // right-to-left like the approved design: text and placeholder start on the right
+            if sf.responds(to: NSSelectorFromString("setBaseWritingDirection:")) { sf.setValue(1, forKey: "baseWritingDirection") }
+            if sf.responds(to: NSSelectorFromString("setAlignment:")) { sf.setValue(4, forKey: "alignment") }   // natural (follows RTL)
+            if sf.responds(to: NSSelectorFromString("setUserInterfaceLayoutDirection:")) { sf.setValue(1, forKey: "userInterfaceLayoutDirection") }
             sf.setValue(false, forKey: "sendsWholeSearchString")
             if sf.responds(to: NSSelectorFromString("setSendsSearchStringImmediately:")) { sf.setValue(true, forKey: "sendsSearchStringImmediately") }
             setAction(sf, "searchChanged:")
@@ -449,14 +454,15 @@ final class MenuBarExtra: NSObject {
     // NSMenuDelegate (found by selector)
     @objc func menuWillOpen(_ m: AnyObject) {
         field?.setValue("", forKey: "stringValue")
-        showResults([])
-        refreshUnread()
-        let t = Timer(timeInterval: 0.05, repeats: false) { [weak self] _ in
+        if !resultItems.isEmpty { showResults([]) }
+        let t = Timer(timeInterval: 0.0, repeats: false) { [weak self] _ in
             guard let f = self?.field, let w = f.value(forKey: "window") as? NSObject else { return }
             _ = w.perform(NSSelectorFromString("makeFirstResponder:"), with: f)
         }
         RunLoop.main.add(t, forMode: .common)
     }
+
+    @objc func menuDidClose(_ m: AnyObject) { refreshUnread() }
 
     // ── unread count → red dot + badge ──
     private func refreshUnread() {
@@ -593,7 +599,7 @@ final class MenuBarExtra: NSObject {
             insert(head)
             for (i, h) in part {
                 let mi = itemCls.init()
-                mi.setValue(h.title, forKey: "title")
+                mi.setValue(h.title.count > 38 ? String(h.title.prefix(37)) + "…" : h.title, forKey: "title")
                 if mi.responds(to: NSSelectorFromString("setSubtitle:")), !h.subtitle.isEmpty { mi.setValue(h.subtitle, forKey: "subtitle") }
                 if let imgCls = NSClassFromString("NSImage") as? NSObject.Type,
                    let img = imgCls.perform(NSSelectorFromString("imageWithSystemSymbolName:accessibilityDescription:"), with: symbol, with: label)?.takeUnretainedValue() as? NSObject { mi.setValue(img, forKey: "image") }
