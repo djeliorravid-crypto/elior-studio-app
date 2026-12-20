@@ -54,7 +54,7 @@ jobs:
         run: |
           P=ios/App/App/Info.plist
           pb() { /usr/libexec/PlistBuddy -c "$1" "$P" 2>/dev/null || true; }
-          pb "Delete :CFBundleDisplayName"; pb "Add :CFBundleDisplayName string Elior Projects"; pb "Delete :CFBundleName"; pb "Add :CFBundleName string Elior Projects"; bash ios-src/scene-plist.sh
+          pb "Delete :CFBundleDisplayName"; pb "Add :CFBundleDisplayName string 'Ep- ניהול פרויקטים'"; pb "Delete :CFBundleName"; pb "Add :CFBundleName string 'Ep- ניהול פרויקטים'"; bash ios-src/scene-plist.sh
           pb "Delete :UIBackgroundModes"; pb "Add :UIBackgroundModes array"; pb "Add :UIBackgroundModes:0 string audio"
           pb "Delete :ITSAppUsesNonExemptEncryption"; pb "Add :ITSAppUsesNonExemptEncryption bool false"
           pb "Delete :NSPhotoLibraryUsageDescription"; pb "Add :NSPhotoLibraryUsageDescription string 'כדי להעלות קבצים ותמונות מהטלפון.'"
@@ -136,6 +136,7 @@ jobs:
           IPA=$(ls ios/App/build/ios/ipa/*.ipa | head -1); rm -rf /tmp/ipa && mkdir /tmp/ipa && unzip -q "$IPA" -d /tmp/ipa
           APPD=$(ls -d /tmp/ipa/Payload/*.app | head -1)
           codesign -d --entitlements - --xml "$APPD" 2>/dev/null | plutil -convert json -o - - | python3 -c "import json,sys; d=json.load(sys.stdin); print('aps-environment:', d.get('aps-environment')); print('bundle team ok:', bool(d.get('com.apple.developer.team-identifier')))"
+          echo "display name: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APPD/Info.plist")"; echo "icon files: $(ls "$APPD" | grep -c AppIcon)"
       - name: Upload to TestFlight
         run: |
           IPA=$(ls ios/App/build/ios/ipa/*.ipa | head -1)
@@ -184,7 +185,7 @@ jobs:
           cp ios-src/AppDelegate.swift ios/App/App/AppDelegate.swift; cp ios-src/SceneDelegate.swift ios/App/App/SceneDelegate.swift
           P=ios/App/App/Info.plist
           pb() { /usr/libexec/PlistBuddy -c "$1" "$P" 2>/dev/null || true; }
-          pb "Delete :CFBundleDisplayName"; pb "Add :CFBundleDisplayName string Elior Projects"; pb "Delete :CFBundleName"; pb "Add :CFBundleName string Elior Projects"; bash ios-src/scene-plist.sh; pb "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true"; pb "Add :NSSupportsAutomaticTermination bool false"; pb "Add :NSSupportsSuddenTermination bool false"
+          pb "Delete :CFBundleDisplayName"; pb "Add :CFBundleDisplayName string 'Ep- ניהול פרויקטים'"; pb "Delete :CFBundleName"; pb "Add :CFBundleName string 'Ep- ניהול פרויקטים'"; bash ios-src/scene-plist.sh; pb "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true"; pb "Add :NSSupportsAutomaticTermination bool false"; pb "Add :NSSupportsSuddenTermination bool false"
           pb "Delete :UIBackgroundModes"; pb "Add :UIBackgroundModes array"; pb "Add :UIBackgroundModes:0 string audio"
           pb "Delete :ITSAppUsesNonExemptEncryption"; pb "Add :ITSAppUsesNonExemptEncryption bool false"
           pb "Delete :NSPhotoLibraryUsageDescription"; pb "Add :NSPhotoLibraryUsageDescription string 'כדי להעלות קבצים ותמונות.'"
