@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="g" cx="0.3" cy="0.05" r="1.1">
+      <stop offset="0" stop-color="#3a4374"/><stop offset="0.45" stop-color="#1f2a5e"/><stop offset="1" stop-color="#171b45"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#g)"/>
+  <g transform="translate(-30 20)" fill="none" stroke="#fff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <!-- E: long lead-in from bottom-left (like Maestro's first stroke), quick upper loop, cusp, lower loop -->
+    <path d="M500 230 C440 190 340 215 335 290 C330 345 385 368 440 360 C350 365 262 440 268 530 C275 615 380 630 455 580"/>
+    <!-- p: rising join, long slanted descender (like Maestro's down-stroke) -->
+    <path d="M455 580 C510 540 555 470 590 400 L470 760"/>
+    <!-- p bowl and hook out toward the dot -->
+    <path d="M560 470 C610 395 720 370 725 445 C730 525 650 560 595 525 C650 545 720 515 785 470"/>
+  </g>
+  <circle cx="828" cy="482" r="31" fill="#fff"/>
+</svg>
