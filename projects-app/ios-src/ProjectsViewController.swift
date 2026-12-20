@@ -521,7 +521,7 @@ final class MenuBarExtra: NSObject {
     }
 
     // ── live search results inside the menu (rows right under the search field) ──
-    struct Hit { let type: String; let title: String; let subtitle: String; let url: String }
+    struct Hit { let type: String; let title: String; let subtitle: String; let url: String; var image: String = "" }
     private var resultItems: [NSObject] = []
     private var hits: [Hit] = []
     private var searchSeq = 0
@@ -572,7 +572,7 @@ final class MenuBarExtra: NSObject {
                 for d in arr.prefix(10) {
                     let u = (d["url"] as? String) ?? ""
                     guard !u.isEmpty else { continue }
-                    out.append(Hit(type: (d["type"] as? String) ?? "", title: (d["title"] as? String) ?? "", subtitle: (d["subtitle"] as? String) ?? "", url: u))
+                    out.append(Hit(type: (d["type"] as? String) ?? "", title: (d["title"] as? String) ?? "", subtitle: (d["subtitle"] as? String) ?? "", url: u, image: (d["image"] as? String) ?? ""))
                 }
             }
             let status = "http=\(code) results=\(out.count) cookies=\(self?.cookieHeader.isEmpty == false ? "yes" : "no")" + (err != nil ? " err" : "")
@@ -608,10 +608,44 @@ final class MenuBarExtra: NSObject {
                    let img = imgCls.perform(NSSelectorFromString("imageWithSystemSymbolName:accessibilityDescription:"), with: symbol, with: label)?.takeUnretainedValue() as? NSObject { mi.setValue(img, forKey: "image") }
                 mi.setValue(i, forKey: "tag")
                 setAction(mi, "openHit:")
+                if !h.image.isEmpty { loadThumb(h.image, round: h.type == "artist", into: mi) }
                 insert(mi)
             }
         }
         if let sep = itemCls.perform(NSSelectorFromString("separatorItem"))?.takeUnretainedValue() as? NSObject { insert(sep) }
+    }
+    // ── photos next to results (artist: circle; song/album: rounded square), cached per URL ──
+    private var thumbCache: [String: NSObject] = [:]
+    var thumbsShown = 0
+    private func loadThumb(_ raw: String, round: Bool, into item: NSObject) {
+        guard let url = URL(string: raw, relativeTo: URL(string: origin))?.absoluteURL else { return }
+        let key = url.absoluteString + (round ? "#r" : "#s")
+        if let img = thumbCache[key] { item.setValue(img, forKey: "image"); thumbsShown += 1; return }
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        if url.host == URL(string: origin)?.host { cookieHeader.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) } }
+        req.httpShouldHandleCookies = false
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
+            guard let self = self, (resp as? HTTPURLResponse)?.statusCode == 200, let data = data, let src = UIImage(data: data) else { return }
+            let side: CGFloat = 26
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 2
+            let png = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: fmt).pngData { _ in
+                let r = CGRect(x: 0, y: 0, width: side, height: side)
+                (round ? UIBezierPath(ovalIn: r) : UIBezierPath(roundedRect: r, cornerRadius: 5)).addClip()
+                // aspect-fill
+                let s = max(side / src.size.width, side / src.size.height)
+                let w = src.size.width * s, h = src.size.height * s
+                src.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+            }
+            self.onMain {
+                guard let imgCls = NSClassFromString("NSImage") as? NSObject.Type,
+                      let a = imgCls.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject,
+                      let img = a.perform(NSSelectorFromString("initWithData:"), with: png)?.takeRetainedValue() as? NSObject else { return }
+                let ss = NSSelectorFromString("setSize:")
+                unsafeBitCast(img.method(for: ss), to: SetSize.self)(img, ss, CGSize(width: side, height: side))
+                self.thumbCache[key] = img
+                item.setValue(img, forKey: "image"); self.thumbsShown += 1
+            }
+        }.resume()
     }
     @objc func openHit(_ sender: Any?) {
         guard let o = sender as? NSObject, let i = o.value(forKey: "tag") as? Int else { return }
@@ -748,7 +782,7 @@ final class MenuBarExtra: NSObject {
                     NotificationCenter.default.post(name: NSNotification.Name("NSControlTextDidChangeNotification"), object: self.field)
                 }
                 let t2 = Timer(timeInterval: 12.0, repeats: false) { _ in
-                    epDiag("selftest live results rows=\(self.resultItems.count) hits=\(self.hits.count) " + self.lastSearchStatus)
+                    epDiag("selftest live results rows=\(self.resultItems.count) hits=\(self.hits.count) photos=\(self.thumbsShown) " + self.lastSearchStatus)
                     _ = self.menu?.perform(NSSelectorFromString("cancelTracking"))
                 }
                 RunLoop.main.add(t1, forMode: .common); RunLoop.main.add(t2, forMode: .common)
