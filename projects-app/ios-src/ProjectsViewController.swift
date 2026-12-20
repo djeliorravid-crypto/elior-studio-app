@@ -626,11 +626,11 @@ final class MenuBarExtra: NSObject {
         req.httpShouldHandleCookies = false
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
             guard let self = self, (resp as? HTTPURLResponse)?.statusCode == 200, let data = data, let src = UIImage(data: data) else { return }
-            let side: CGFloat = 26
+            let side: CGFloat = 40
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 2
             let png = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: fmt).pngData { _ in
                 let r = CGRect(x: 0, y: 0, width: side, height: side)
-                (round ? UIBezierPath(ovalIn: r) : UIBezierPath(roundedRect: r, cornerRadius: 5)).addClip()
+                UIBezierPath(roundedRect: r, cornerRadius: 9).addClip()   // rounded square for all, like the studio admin
                 // aspect-fill
                 let s = max(side / src.size.width, side / src.size.height)
                 let w = src.size.width * s, h = src.size.height * s
