@@ -1,0 +1,77 @@
+# Firebase lockdown — preparation only (changes NOTHING in the database or its rules).
+#  1. checks the FIREBASE_DB_SECRET repo secret exists and is accepted as an admin credential (reads the rules)
+#  2. full backup of the whole database + the current rules, encrypted with SEND_SECRET, verified by decrypting
+#     and comparing, kept as a 90-day workflow artifact (useless without the key)
+# Public repo: the log prints status codes, booleans and counts only — never values, names or keys.
+name: Firebase secure — prep (no changes)
+on: workflow_dispatch
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    env:
+      FDB: ${{ secrets.FIREBASE_DB_SECRET }}
+      KEY: ${{ secrets.SEND_SECRET }}
+    steps:
+      - name: 1 — secret present and accepted
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, sys
+          s = os.environ.get('FDB', '')
+          print('::notice::FIREBASE_DB_SECRET present=' + str(bool(s)) + ' length_ok=' + str(len(s) >= 20))
+          if not s: sys.exit(1)
+          R = 'https://elior-studio-default-rtdb.firebaseio.com'
+          def code(url):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60) as r: return r.status, r.read()
+              except urllib.error.HTTPError as e: return e.code, b''
+          st, body = code(R + '/.settings/rules.json?auth=' + s)
+          print('::notice::rules read with secret: HTTP ' + str(st))
+          if st != 200: print('::error::secret not accepted as admin'); sys.exit(1)
+          open('/tmp/rules.json', 'wb').write(body)
+          txt = body.decode('utf-8', 'replace')
+          # strip // comments (Firebase rules allow them) before parsing
+          import re
+          j = json.loads(re.sub(r'(?m)^\s*//.*$', '', txt))
+          rr = j.get('rules', {})
+          print('::notice::current rules: root .read=' + str(rr.get('.read')) + ' root .write=' + str(rr.get('.write')) + ' top-level rule keys=' + str(len([k for k in rr if not k.startswith('.')])))
+          st2, _ = code(R + '/studio_meta.json?shallow=true')
+          print('::notice::public read without credentials today: HTTP ' + str(st2))
+          PY
+      - name: 2 — full backup (whole database + rules), encrypted and verified
+        run: |
+          set -e
+          test -n "$KEY" || { echo "::error::no SEND_SECRET"; exit 1; }
+          python3 - <<'PY'
+          import os, json, urllib.request, time, sys
+          R = 'https://elior-studio-default-rtdb.firebaseio.com'; s = os.environ['FDB']
+          def get(p):
+              for i in range(4):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(R + p, headers={'User-Agent': 'Mozilla/5.0'}), timeout=300) as r: return json.loads(r.read() or b'null')
+                  except Exception as e: err = str(e)[:80]; time.sleep(2 ** (i + 1))
+              print('::error::read failed: ' + err); sys.exit(1)
+          top = get('/.json?shallow=true&auth=' + s) or {}
+          full = {}
+          for k in sorted(top):
+              full[k] = get('/' + k + '.json?auth=' + s)
+          rules = open('/tmp/rules.json').read()
+          snap = {'ts': int(time.time() * 1000), 'kind': 'full-db+rules', 'rules': rules, 'db': full}
+          json.dump(snap, open('/tmp/full.json', 'w'))
+          size = os.path.getsize('/tmp/full.json')
+          json.dump({'keys': sorted(top), 'n': {k: (len(v) if isinstance(v, (dict, list)) else 1) for k, v in full.items()}}, open('/tmp/shape.json', 'w'))
+          print('::notice::backup: top-level nodes=' + str(len(top)) + ' all read=' + str(len(full) == len(top)) + ' size_mb=' + str(round(size / 1e6, 1)))
+          PY
+          gzip -9 /tmp/full.json
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in /tmp/full.json.gz -out firebase-full.enc -pass env:KEY
+          rm -f /tmp/full.json.gz
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in firebase-full.enc -pass env:KEY | gunzip | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin); sh = json.load(open('/tmp/shape.json'))
+          ok = sorted(d['db']) == sh['keys'] and all((len(v) if isinstance(v, (dict, list)) else 1) == sh['n'][k] for k, v in d['db'].items()) and bool(d.get('rules'))
+          print('::notice::backup decrypts and matches the live read: ' + str(ok))
+          sys.exit(0 if ok else 1)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firebase-full-backup-${{ github.run_id }}
+          path: firebase-full.enc
+          retention-days: 90
