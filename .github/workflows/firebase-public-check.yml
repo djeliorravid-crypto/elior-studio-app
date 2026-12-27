@@ -1,0 +1,45 @@
+# Lockdown step 1 — READ-ONLY live check of the worker's /public/* endpoints against a direct read with the DB secret.
+# Writes nothing. Public repo: prints booleans and status codes only (no ids, names, amounts).
+name: Firebase secure — public endpoints check (read only)
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      FDB: ${{ secrets.FIREBASE_DB_SECRET }}
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error
+          R = 'https://elior-studio-default-rtdb.firebaseio.com'; W = 'https://ravid-whatsapp.djeliorravid.workers.dev'; s = os.environ['FDB']
+          H = {'User-Agent': 'Mozilla/5.0'}
+          def get(u):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=60) as r: return r.status, json.loads(r.read() or b'null')
+              except urllib.error.HTTPError as e: return e.code, None
+          def items(v):
+              return [x for x in (v if isinstance(v, list) else list((v or {}).values())) if isinstance(x, dict) and x.get('id')]
+          ok_all = True
+          for kind, node in (('proposal', 'proposals'), ('workshop', 'workshops'), ('contract', 'contracts')):
+              _, data = get(R + '/studio_data/' + node + '.json?auth=' + s)
+              lst = items(data)
+              if not lst: print('::notice::' + kind + ': no items to test'); continue
+              same = 0; tested = lst[-3:]
+              for it in tested:
+                  st, j = get(W + '/public/item?kind=' + kind + '&id=' + urllib.request.quote(it['id']))
+                  same += int(st == 200 and j and j.get('item') == it)
+              print('::notice::' + kind + ': tested=' + str(len(tested)) + ' identical=' + str(same)); ok_all &= same == len(tested)
+          st, j = get(W + '/public/item?kind=proposal&id=__none__'); print('::notice::unknown id → HTTP ' + str(st)); ok_all &= st == 404
+          st, j = get(W + '/public/item?kind=income&id=x'); print('::notice::other data (income) → HTTP ' + str(st)); ok_all &= st == 400
+          _, links = get(R + '/grow_links.json?shallow=true&auth=' + s)
+          if links:
+              k = sorted(links)[-1]; _, direct = get(R + '/grow_links/' + k + '.json?auth=' + s); st, j = get(W + '/public/paylink?id=' + k)
+              print('::notice::paylink identical=' + str(st == 200 and j and j.get('link') == direct)); ok_all &= st == 200 and j and j.get('link') == direct
+          _, bk = get(R + '/booking.json?shallow=true&auth=' + s)
+          if bk:
+              k = sorted(bk)[-1]; _, direct = get(R + '/booking/' + k + '.json?auth=' + s); st, j = get(W + '/public/booking?token=' + k)
+              print('::notice::booking identical=' + str(st == 200 and j and j.get('booking') == direct)); ok_all &= st == 200 and j and j.get('booking') == direct
+          else: print('::notice::booking: none to test')
+          print('::notice::ALL READ-ONLY CHECKS PASSED=' + str(bool(ok_all)))
+          raise SystemExit(0 if ok_all else 1)
+          PY
