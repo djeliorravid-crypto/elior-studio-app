@@ -1,0 +1,26 @@
+# Report only: can anyone (no sign-in) list or read the signed-contract PDFs in Firebase Storage?
+# Changes nothing. Prints status codes and counts only (no file names).
+name: Firebase Storage — public access check (read only)
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          B = 'elior-studio.firebasestorage.app'
+          def get(u):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60) as r: return r.status, r.read()
+              except urllib.error.HTTPError as e: return e.code, b''
+          st, body = get('https://firebasestorage.googleapis.com/v0/b/' + B + '/o?prefix=signed-contracts%2F&maxResults=1000')
+          n = len(json.loads(body or b'{}').get('items', [])) if st == 200 else 0
+          print('::notice::list signed-contracts without sign-in: HTTP ' + str(st) + ' files_visible=' + str(n))
+          if st == 200 and n:
+              name = json.loads(body)['items'][0]['name']
+              st2, b2 = get('https://firebasestorage.googleapis.com/v0/b/' + B + '/o/' + urllib.request.quote(name, safe='') + '?alt=media')
+              print('::notice::download a signed PDF without sign-in and without its link token: HTTP ' + str(st2) + ' bytes=' + str(len(b2)))
+          st3, _ = get('https://firebasestorage.googleapis.com/v0/b/' + B + '/o?maxResults=1')
+          print('::notice::list whole bucket without sign-in: HTTP ' + str(st3))
+          PY
