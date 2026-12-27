@@ -447,6 +447,12 @@ if (!id) {
       render(p);
       return true;
     }
+    // the studio server returns only this proposal (lockdown step 1); the old direct read stays as fallback
+    try {
+      const rs = await fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/item?kind=proposal&id=' + encodeURIComponent(id), {cache:'no-store'});
+      if (rs.ok) { const j = await rs.json(); if (j && j.item && handle([j.item])) return; }
+      else if (rs.status === 404) { renderError('ההצעה לא נמצאה.'); return; }
+    } catch(e0) {}
     try {
       const snap = await db.ref('studio_data/proposals').once('value');
       if (handle(snap.val())) return;

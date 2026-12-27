@@ -553,6 +553,12 @@ if(!id){
   async function loadWorkshop(){
     attempt++;
     try {
+      // STRATEGY 0: the studio server returns only this workshop (lockdown step 1).
+      try {
+        const rs = await fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/item?kind=workshop&id=' + encodeURIComponent(id), {cache: 'no-store'});
+        if (rs.ok) { const j = await rs.json(); if (j && j.item) { handleData([j.item]); return; } }
+        else if (rs.status === 404) { renderError('הסדנא לא נמצאה.'); return; }
+      } catch (e0) {}
       // STRATEGY 1: plain anonymous read via SDK.
       try {
         const snap = await db.ref('studio_data/workshops').once('value');

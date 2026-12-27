@@ -109,6 +109,15 @@ window.confirmPick = function() {
   const btn = document.getElementById('go');
   btn.disabled = true; btn.textContent = 'קובע…';
   const parts = chosen.split('|');
+  const taken = () => show('<div class="card center"><div class="big">⚡</div>אופס — מישהו הספיק לתפוס את המועד ממש עכשיו.<br>רעננו את הדף ובחרו שעה אחרת.</div>');
+  const done = () => show('<div class="card center"><div class="big">🎉</div><b>' + esc(nm) + '</b>, הסשן נקבע!<br>'
+      + dayLabel(parts[0]) + ' בשעה ' + parts[1] + '<br><br>אליאור קיבל את זה ברגע זה — נתראה באולפן 🎹</div>');
+  // the studio server books the slot (first one wins); the old direct write stays as fallback
+  fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/booking-pick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token, date: parts[0], time: parts[1], name: nm }) })
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(j => { if (j && j.ok) done(); else if (j && j.taken) taken(); else return Promise.reject('x'); })
+    .catch(() => legacyPick());
+  function legacyPick() {
   db.ref('booking/' + token + '/picked').transaction(cur => {
     if (cur) return;   // someone beat us to it
     return { date: parts[0], time: parts[1], name: nm, ts: Date.now() };
@@ -120,10 +129,14 @@ window.confirmPick = function() {
     show('<div class="card center"><div class="big">🎉</div><b>' + esc(nm) + '</b>, הסשן נקבע!<br>'
       + dayLabel(parts[0]) + ' בשעה ' + parts[1] + '<br><br>אליאור קיבל את זה ברגע זה — נתראה באולפן 🎹</div>');
   });
+  }
 };
 if (!token) show('<div class="card center">קישור לא תקין.</div>');
-else db.ref('booking/' + token).once('value').then(s => {
-  booking = s.val();
+else fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/booking?token=' + encodeURIComponent(token), { cache: 'no-store' })
+  .then(r => r.ok ? r.json().then(j => j.booking) : (r.status === 404 ? null : Promise.reject(r.status)))
+  .catch(() => db.ref('booking/' + token).once('value').then(s => s.val()))
+  .then(b => {
+  booking = b;
   if (!booking) { show('<div class="card center">הקישור לא נמצא או פג תוקפו.</div>'); return; }
   if (booking.picked) { show('<div class="card center"><div class="big">✅</div>הסשן בקישור הזה כבר נקבע (' + esc(booking.picked.name) + ').<br>לתיאום נוסף — שלחו הודעה לאליאור.</div>'); return; }
   if (booking.expires && booking.expires < Date.now()) { show('<div class="card center">הקישור פג תוקף — בקשו מאליאור קישור חדש.</div>'); return; }

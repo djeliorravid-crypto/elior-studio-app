@@ -575,27 +575,36 @@ async function submitSignature(){
   const dataUrl = _sigCanvas.toDataURL('image/png');
   const id = getId();
   try {
-    // Try anonymous auth first so writes are allowed under rules that
-    // require auth != null. Harmless if it fails.
-    try { await firebase.auth().signInAnonymously(); } catch(_) {}
-    // Fetch current contracts via SDK, mark the one with `id` as signed,
-    // push the whole array back at studio_data/contracts.
-    const snap = await db.ref('studio_data/contracts').once('value');
-    const data = snap.val();
-    if (!data) throw new Error('not-found');
-    const arr = Array.isArray(data) ? data : Object.values(data);
-    const idx = arr.findIndex(x => x && x.id === id);
-    if (idx < 0) throw new Error('not-found');
-    arr[idx].signature = { dataUrl: dataUrl, clientName: name, signedAt: Date.now() };
-    arr[idx].status = 'signed';
-    arr[idx].updatedAt = Date.now();
-    await db.ref().update({
-      'studio_data/contracts': arr,
-      'studio_meta/contracts': Date.now() // nudges producer's device to re-sync
-    });
+    // The studio server saves the signature on THIS contract only (lockdown step 1).
+    // If the server can't be reached, fall back to the old direct save.
+    let signed = null;
+    try {
+      const rs = await fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/contract-sign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, name: name, dataUrl: dataUrl }) });
+      if (rs.ok) { const j = await rs.json(); if (j && j.ok && j.item) signed = j.item; }
+      else if (rs.status === 404) throw new Error('not-found');
+    } catch(e0) { if (e0 && e0.message === 'not-found') throw e0; }
+    if (!signed) {
+      // Try anonymous auth first so writes are allowed under rules that
+      // require auth != null. Harmless if it fails.
+      try { await firebase.auth().signInAnonymously(); } catch(_) {}
+      const snap = await db.ref('studio_data/contracts').once('value');
+      const data = snap.val();
+      if (!data) throw new Error('not-found');
+      const arr = Array.isArray(data) ? data : Object.values(data);
+      const idx = arr.findIndex(x => x && x.id === id);
+      if (idx < 0) throw new Error('not-found');
+      arr[idx].signature = { dataUrl: dataUrl, clientName: name, signedAt: Date.now() };
+      arr[idx].status = 'signed';
+      arr[idx].updatedAt = Date.now();
+      await db.ref().update({
+        'studio_data/contracts': arr,
+        'studio_meta/contracts': Date.now() // nudges producer's device to re-sync
+      });
+      signed = arr[idx];
+    }
     // tell Elior right away (the helper re-checks the signature itself before it pushes)
     try { fetch('https://ravid-whatsapp.djeliorravid.workers.dev/contract-signed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }), keepalive: true }).catch(function(){}); } catch(_) {}
-    render(arr[idx]);
+    render(signed);
     window.scrollTo({top: 0, behavior: 'smooth'});
     setTimeout(function(){ openEmailModal(name); }, 700);
   } catch(err) {
@@ -852,13 +861,20 @@ async function runSendCopyToProducerFlow(id){
     if (!id) throw new Error('חסר מזהה חוזה בקישור');
     if (typeof emailjs === 'undefined') throw new Error('שירות EmailJS לא נטען');
 
-    ui.step('📥', 'טוען את ההסכם מ-Firebase…');
-    try { await firebase.auth().signInAnonymously(); } catch(_) {}
-    const snap = await db.ref('studio_data/contracts').once('value');
-    const data = snap.val();
-    if (!data) throw new Error('Firebase ריק');
-    const arr = Array.isArray(data) ? data : Object.values(data);
-    const c = arr.find(function(x){ return x && x.id === id; });
+    ui.step('📥', 'טוען את ההסכם…');
+    let c = null;
+    try {
+      const rs = await fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/item?kind=contract&id=' + encodeURIComponent(id), {cache:'no-store'});
+      if (rs.ok) { const j = await rs.json(); c = j && j.item || null; }
+    } catch(_) {}
+    if (!c) {
+      try { await firebase.auth().signInAnonymously(); } catch(_) {}
+      const snap = await db.ref('studio_data/contracts').once('value');
+      const data = snap.val();
+      if (!data) throw new Error('Firebase ריק');
+      const arr = Array.isArray(data) ? data : Object.values(data);
+      c = arr.find(function(x){ return x && x.id === id; });
+    }
     if (!c) throw new Error('לא נמצא חוזה עם המזהה הזה');
     if (!c.signature || !c.signature.dataUrl) throw new Error('החוזה עדיין לא נחתם');
 
@@ -911,6 +927,12 @@ if (_mode === 'send-copy') {
       render(c);
       return true;
     }
+    // 0) the studio server returns only this contract (lockdown step 1)
+    try {
+      const rs = await fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/item?kind=contract&id=' + encodeURIComponent(id), {cache:'no-store'});
+      if (rs.ok) { const j = await rs.json(); if (j && j.item && handle([j.item])) return; }
+      else if (rs.status === 404) { renderError('הסיכום לא נמצא.'); return; }
+    } catch(e0) {}
     // 1) SDK direct
     try {
       const snap = await db.ref('studio_data/contracts').once('value');

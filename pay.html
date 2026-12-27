@@ -67,7 +67,12 @@
   const fail = msg => { document.getElementById('loading').textContent = msg; };
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail('הקישור אינו תקין. אנא בקשו קישור חדש.');
   let d = null;
+  // the studio server returns only this payment link (lockdown step 1); the old direct read stays as fallback
   try {
+    const rs = await fetch('https://ravid-whatsapp.djeliorravid.workers.dev/public/paylink?id=' + encodeURIComponent(id), { cache: 'no-store' });
+    if (rs.ok) { const j = await rs.json(); d = j && j.link || null; }
+  } catch (e) {}
+  if (!d) try {
     const r = await fetch('https://elior-studio-default-rtdb.firebaseio.com/grow_links/' + encodeURIComponent(id) + '.json?ts=' + Date.now(), { cache: 'no-store' });
     d = await r.json();
   } catch (e) {}
