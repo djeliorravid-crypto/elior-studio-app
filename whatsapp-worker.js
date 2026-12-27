@@ -42,6 +42,23 @@ const CORS = {
 function sendSecret(env) {
   return String((env && env.SEND_SECRET) || '').trim();
 }
+// ── Firebase credential (lockdown step 1). Every request this server makes to the Realtime Database carries
+// the database secret, so the server keeps working once the rules are locked. Set per request from env; the
+// secret is appended only to database URLs and never logged.
+const FB_HOST = 'https://elior-studio-default-rtdb.firebaseio.com';
+let _fbSecret = '';
+const _rawFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = function (input, init) {
+  try {
+    if (_fbSecret) {
+      const u = typeof input === 'string' ? input : (input instanceof URL ? input.href : null);
+      if (u && u.startsWith(FB_HOST) && !/[?&]auth=/.test(u)) input = u + (u.includes('?') ? '&' : '?') + 'auth=' + encodeURIComponent(_fbSecret);
+    }
+  } catch (_) {}
+  return _rawFetch(input, init);
+};
+function useFbSecret(env) { _fbSecret = String((env && env.FIREBASE_DB_SECRET) || '').trim(); }
+
 function json(obj, status) {
   return new Response(JSON.stringify(obj), {
     status: status || 200,
@@ -103,9 +120,13 @@ async function graphFetch(path, token, env, init) {
 
 export default {
   async fetch(request, env, ctx) {
+    useFbSecret(env);
     const url = new URL(request.url);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+
+    // ── /public/* — client pages (proposal, workshop, contract, pay, booking) get ONLY their own item ──
+    if (url.pathname.startsWith('/public/')) return publicApi(request, env, url);
 
     // ── /mcp/<key> — read-only MCP server for Claude (custom connector) ──
     // The key is sha256(SEND_SECRET + '|mcp'), shown in the app's settings; nothing can be written through it.
@@ -883,6 +904,7 @@ export default {
   // top of the hour. A coarser 0 * * * * cron still works — both
   // jobs then run hourly.
   async scheduled(event, env, ctx) {
+    useFbSecret(env);
     const jobs = [flushOutbox(env)];
     // v711: the hourly "X מחכים לתשובה" push is off at Elior's request (Claude Duet handles it)
     // if (new Date().getMinutes() === 0) jobs.push(hourlyPush(env));
@@ -2265,4 +2287,85 @@ async function relayPush(request, env) {
   await diag(env, 'relay-push', { n: tokens.length, sent, invalid: invalid.length, apple: results.map(r => r.status + (r.reason ? ':' + r.reason : '')), ownKey, titleLen: aTitle.length, bodyLen: aBody.length, emptyIn, keys: Object.keys(b).join(','), tok: tokens.map(t => t.length + '…' + t.slice(-4)), push: 'alert/10/24h/' + PROJECTS_TOPIC, apnsId: results.map(r => r.apns_id), team: String(env.APNS_TEAM_ID || '').length > 0 }).catch(() => {});
   // HTTP 200 only when Apple accepted at least one; otherwise 502 with Apple's real answers
   return json({ ok: sent > 0, sent, results, invalid, invalid_tokens: invalid }, sent > 0 ? 200 : 502);
+}
+
+
+// ════════════════════════════════════════════════════════════════
+// /public/* — what the client pages are allowed to see and do (lockdown step 1).
+//   GET  /public/item?kind=proposal|workshop|contract&id=…   → {item}   (that one item only)
+//   POST /public/contract-sign {id, name, dataUrl}            → updates ONLY that contract (+ studio_meta nudge)
+//   GET  /public/paylink?id=…                                 → {link}
+//   GET  /public/booking?token=…                              → {booking}
+//   POST /public/booking-pick {token, date, time, name}       → first one wins (conditional write)
+// The links clients already have keep working: the pages call these and fall back to the old direct read.
+// ════════════════════════════════════════════════════════════════
+const PUBLIC_KINDS = { proposal: 'proposals', workshop: 'workshops', contract: 'contracts' };
+const okId = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(v);
+async function pubDbGet(path) {
+  const r = await fetch(FB_HOST + '/' + path + '.json');
+  if (!r.ok) throw new Error('db ' + r.status);
+  return r.json();
+}
+function findById(data, id) {
+  if (!data) return { idx: -1, key: null, item: null };
+  if (Array.isArray(data)) { const i = data.findIndex(x => x && x.id === id); return { idx: i, key: i >= 0 ? String(i) : null, item: i >= 0 ? data[i] : null }; }
+  const k = Object.keys(data).find(k => data[k] && data[k].id === id);
+  return { idx: k ? 0 : -1, key: k || null, item: k ? data[k] : null };
+}
+async function publicApi(request, env, url) {
+  const p = url.pathname.slice('/public/'.length);
+  const nostore = obj => new Response(JSON.stringify(obj), { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS } });
+  try {
+    if (p === 'item' && request.method === 'GET') {
+      const kind = PUBLIC_KINDS[url.searchParams.get('kind')]; const id = url.searchParams.get('id');
+      if (!kind || !okId(id)) return json({ error: 'bad request' }, 400);
+      const f = findById(await pubDbGet('studio_data/' + kind), id);
+      if (!f.item) return json({ error: 'not found' }, 404);
+      return nostore({ item: f.item });
+    }
+    if (p === 'contract-sign' && request.method === 'POST') {
+      let b; try { b = await request.json(); } catch (_) { return json({ error: 'bad json' }, 400); }
+      const id = b && b.id, name = String((b && b.name) || '').trim().slice(0, 120), dataUrl = String((b && b.dataUrl) || '');
+      if (!okId(id) || !name || !/^data:image\/(png|jpeg);base64,/.test(dataUrl) || dataUrl.length > 1500000) return json({ error: 'bad request' }, 400);
+      const f = findById(await pubDbGet('studio_data/contracts'), id);
+      if (!f.item) return json({ error: 'not found' }, 404);
+      const now = Date.now();
+      const patch = { signature: { dataUrl, clientName: name, signedAt: now }, status: 'signed', updatedAt: now };
+      const r = await fetch(FB_HOST + '/studio_data/contracts/' + f.key + '.json', { method: 'PATCH', body: JSON.stringify(patch) });
+      if (!r.ok) return json({ error: 'save failed' }, 502);
+      await fetch(FB_HOST + '/studio_meta/contracts.json', { method: 'PUT', body: JSON.stringify(now) }).catch(() => {});
+      return nostore({ ok: true, item: Object.assign({}, f.item, patch) });
+    }
+    if (p === 'paylink' && request.method === 'GET') {
+      const id = url.searchParams.get('id'); if (!okId(id)) return json({ error: 'bad request' }, 400);
+      const link = await pubDbGet('grow_links/' + id);
+      if (!link) return json({ error: 'not found' }, 404);
+      return nostore({ link });
+    }
+    if (p === 'booking' && request.method === 'GET') {
+      const t = url.searchParams.get('token'); if (!okId(t)) return json({ error: 'bad request' }, 400);
+      const booking = await pubDbGet('booking/' + t);
+      if (!booking) return json({ error: 'not found' }, 404);
+      return nostore({ booking });
+    }
+    if (p === 'booking-pick' && request.method === 'POST') {
+      let b; try { b = await request.json(); } catch (_) { return json({ error: 'bad json' }, 400); }
+      const t = b && b.token, name = String((b && b.name) || '').trim().slice(0, 80), date = String((b && b.date) || ''), time = String((b && b.time) || '');
+      if (!okId(t) || !name || !/^[\w:./ -]{1,24}$/.test(date) || !/^[\w:./ -]{1,12}$/.test(time)) return json({ error: 'bad request' }, 400);
+      const booking = await pubDbGet('booking/' + t);
+      if (!booking) return json({ error: 'not found' }, 404);
+      if (booking.expires && booking.expires < Date.now()) return json({ error: 'expired' }, 410);
+      // first one wins: write only if "picked" is still empty (ETag condition)
+      const cur = await fetch(FB_HOST + '/booking/' + t + '/picked.json', { headers: { 'X-Firebase-ETag': 'true' } });
+      const etag = cur.headers.get('ETag'); const val = await cur.json().catch(() => null);
+      if (val) return nostore({ ok: false, taken: true });
+      const w = await fetch(FB_HOST + '/booking/' + t + '/picked.json', { method: 'PUT', headers: etag ? { 'if-match': etag } : {}, body: JSON.stringify({ date, time, name, ts: Date.now() }) });
+      if (w.status === 412) return nostore({ ok: false, taken: true });
+      if (!w.ok) return json({ error: 'save failed' }, 502);
+      return nostore({ ok: true });
+    }
+    return json({ error: 'not found' }, 404);
+  } catch (e) {
+    return json({ error: 'server error' }, 500);
+  }
 }
